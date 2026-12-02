@@ -480,11 +480,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
-# Android / .NET MAUI build artifacts
-*.apk
-*.aab
-*.keystore
-*.jks
 
 # Local scratch folders used while working
 tmp/
