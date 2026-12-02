@@ -1,0 +1,12 @@
+<Solution>
+  <!-- Рабочая версия: WPF-окно, библиотека карты и консоль. -->
+  <Folder Name="/v2/src/">
+    <Project Path="v2/src/TileMap.Core/TileMap.Core.csproj" />
+    <Project Path="v2/src/TileMap.Cli/TileMap.Cli.csproj" />
+    <Project Path="v2/src/TileMap.Desktop/TileMap.Desktop.csproj" />
+  </Folder>
+  <!-- Автотесты логики карты. -->
+  <Folder Name="/v2/tests/">
+    <Project Path="v2/tests/TileMap.Tests/TileMap.Tests.csproj" />
+  </Folder>
+</Solution>

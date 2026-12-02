@@ -1,0 +1,617 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TileMap — выбор шрифта</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alumni+Sans:wght@100..900&family=Arsenal:wght@400;700&family=Commissioner:wght@100..900&family=Cormorant:wght@300..700&family=Exo+2:wght@100..900&family=Geologica:wght@100..900&family=Golos+Text:wght@400..900&family=Jost:ital,wght@0,100..900;1,100..900&family=Literata:wght@200..900&family=Manrope:wght@200..800&family=Martian+Mono:wght@100..800&family=Old+Standard+TT:wght@400;700&family=Onest:wght@100..900&family=Oswald:wght@200..700&family=Podkova:wght@400..800&family=Sofia+Sans:wght@100..1000&family=Unbounded:wght@200..900&family=Wix+Madefor+Display:wght@400..800&family=Yeseva+One&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0A0A0C;
+    --surface: #141419;
+    --surface-alt: #1D1D24;
+    --surface-high: #26262F;
+    --ink: #F6F6F4;
+    --muted: #9A9AA6;
+    --line: #2B2B34;
+    --line-soft: #1F1F26;
+    --accent: #F2A93B;
+    --accent-deep: #D9782A;
+    --preview: 21px;
+    --radius-card: 20px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Golos Text", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body { padding: 0 0 96px; }
+
+  .wrap {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 0 20px;
+  }
+
+  header.top {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: linear-gradient(180deg, #16161C 0%, #0E0E12 100%);
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(8px);
+  }
+
+  .top-inner {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 18px 20px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px 24px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-weight: 700;
+    font-size: 17px;
+    letter-spacing: 0.02em;
+  }
+
+  .brand .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+    box-shadow: 0 0 14px rgba(242, 169, 59, 0.55);
+  }
+
+  .brand small {
+    display: block;
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  .chip {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--surface-alt);
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color .15s, border-color .15s, background .15s;
+    white-space: nowrap;
+  }
+
+  .chip:hover { color: var(--ink); border-color: #3A3A46; }
+
+  .chip[aria-pressed="true"] {
+    color: #180B02;
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+    font-weight: 600;
+  }
+
+  .intro { padding: 30px 0 8px; }
+
+  .intro h1 {
+    margin: 0 0 10px;
+    font-size: 30px;
+    line-height: 1.15;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .intro p {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 22px 0 4px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+  }
+
+  .controls label {
+    font-size: 13px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .controls input[type="range"] {
+    flex: 1;
+    accent-color: var(--accent);
+    min-width: 120px;
+  }
+
+  .controls output {
+    font-size: 13px;
+    color: var(--ink);
+    min-width: 56px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin-top: 22px;
+  }
+
+  @media (min-width: 900px) {
+    .grid { grid-template-columns: 1fr; }
+    .card { display: grid; grid-template-columns: 260px 1fr; }
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-card);
+    padding: 22px;
+    gap: 22px;
+    transition: border-color .18s, transform .18s;
+  }
+
+  .card:hover { border-color: #34343F; }
+
+  .card.is-picked {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(242, 169, 59, 0.35), 0 12px 34px rgba(0, 0, 0, 0.45);
+  }
+
+  .card-head { min-width: 0; }
+
+  .num {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.08em;
+  }
+
+  .family {
+    margin: 6px 0 8px;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+  }
+
+  .kind {
+    display: inline-block;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+    border: 1px solid rgba(242, 169, 59, 0.35);
+    background: rgba(242, 169, 59, 0.08);
+    padding: 3px 9px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+  }
+
+  .note {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+
+  .body { min-width: 0; }
+
+  .sample-ru {
+    font-size: var(--preview);
+    line-height: 1.4;
+    margin: 0 0 6px;
+    overflow-wrap: anywhere;
+  }
+
+  .sample-en {
+    font-size: calc(var(--preview) * 0.86);
+    line-height: 1.35;
+    margin: 0 0 14px;
+    color: #D9D9DE;
+    overflow-wrap: anywhere;
+  }
+
+  .ui-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .ui-pill {
+    font-size: 13px;
+    padding: 7px 13px;
+    border-radius: 10px;
+    background: var(--surface-alt);
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  .ui-pill.accent {
+    color: #180B02;
+    background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+    font-weight: 600;
+  }
+
+  .ui-coords {
+    font-size: 12.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+  }
+
+  .card-foot {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .weights {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .actions { margin-left: auto; display: flex; gap: 10px; flex-wrap: wrap; }
+
+  .btn {
+    appearance: none;
+    font: inherit;
+    font-size: 13px;
+    text-decoration: none;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--surface-alt);
+    color: var(--ink);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+    white-space: nowrap;
+  }
+
+  .btn:hover { border-color: #43434F; background: var(--surface-high); }
+
+  .btn.primary {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+    color: #180B02;
+    font-weight: 600;
+  }
+
+  .hidden { display: none !important; }
+
+  .picked-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    background: #121218;
+    border-top: 1px solid var(--line);
+    padding: 12px 0;
+  }
+
+  .picked-inner {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 0 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .picked-inner b { color: var(--ink); font-weight: 600; }
+
+  footer.note-foot {
+    margin-top: 34px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line-soft);
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+
+  footer.note-foot a { color: var(--accent); text-decoration: none; }
+  footer.note-foot a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <div class="brand">
+      <span class="dot"></span>
+      <span>TileMap
+        <small>выбор шрифта</small>
+      </span>
+    </div>
+    <div class="chips" id="chips">
+      <button class="chip" data-filter="all" aria-pressed="true">Все</button>
+      <button class="chip" data-filter="modern" aria-pressed="false">Современное, нетипичное</button>
+      <button class="chip" data-filter="revival" aria-pressed="false">Забытое старое</button>
+      <button class="chip" data-filter="tech" aria-pressed="false">Техничное</button>
+      <button class="chip" data-filter="baseline" aria-pressed="false">Для сравнения</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="intro">
+    <h1>Один шрифт для русского и английского</h1>
+    <p>
+      Каждое семейство ниже проверено: кириллица и латиница рисуются одной рукой,
+      а не «дописаны потом». Сверху — фраза-панграмма на обоих языках, снизу —
+      так, как это будет выглядеть в интерфейсе приложения: подпись кнопки,
+      чип слоя, координаты. Ползунок меняет кегль, как на телефоне и на десктопе.
+      Выберите номер — я поставлю шрифт в проект и подгоню веса.
+    </p>
+  </section>
+
+  <div class="controls">
+    <label for="size">Кегль образца</label>
+    <input id="size" type="range" min="14" max="40" step="1" value="21">
+    <output id="sizeOut" for="size">21 px</output>
+  </div>
+
+  <section class="grid" id="grid" aria-live="polite"></section>
+
+  <footer class="note-foot">
+    <p>
+      Ссылки ведут на Google Fonts: там кнопка «Download family» отдаёт TTF — их и кладём
+      в <code>v2/src/TileMap.Desktop/Assets/Fonts</code>. Вариативные семейства (Unbounded, Onest,
+      Sofia Sans, Geologica, Commissioner, Martian Mono, Literata, Oswald, Exo 2,
+      Manrope, Alumni Sans, Jost) удобнее брать статическими начертаниями — WPF
+      надёжнее работает с обычными TTF, чем с файлом переменной оси. Для Jost так
+      и сделано: четыре веса вырезаны из вариативного файла через fonttools.
+    </p>
+    <p>
+      Вне Google Fonts, вариант «дизайнерский стандарт»:
+      <a href="https://www.paratype.com/fonts/pt/pt-root-ui" target="_blank" rel="noopener">PT Root UI</a>
+      от ParaType — кириллица первична, широкие пропорции; на странице лежат
+      Light / Regular / Medium / Bold и вариативный файл для скачивания.
+      Если выберете его, скачаю TTF и подключу так же, как остальные.
+    </p>
+    <p>
+      Каталог целиком с фильтром по кириллице и предпросмотром своего текста:
+      <a href="https://fonts.google.com/?subset=cyrillic" target="_blank" rel="noopener">fonts.google.com/?subset=cyrillic</a>.
+    </p>
+  </footer>
+</main>
+
+<div class="picked-bar">
+  <div class="picked-inner">
+    <span>Выбрано:</span>
+    <b id="pickedName">— ничего —</b>
+    <span id="pickedHint">нажмите «Выбрать» на карточке, чтобы я знал, какой ставить</span>
+  </div>
+</div>
+
+<script>
+const FONTS = [
+  {
+    n: 1, family: "Unbounded", cat: "modern", kind: "Современное · кириллица первична",
+    weights: "200–900 (переменный)",
+    note: "Широкий геометрический гротеск с крупным очком и почти квадратными «о» и «с». Есть кириллица, придуманная вместе с латиницей. На карте читается как заголовок: не спутать ни с чем. В мелком кегле требует воздуха.",
+    stack: '"Unbounded", sans-serif', size: 30, weight: 600
+  },
+  {
+    n: 19, family: "Jost", cat: "modern", kind: "Возрождение Futura · кириллица есть",
+    weights: "100–900 + курсив (переменный)",
+    note: "Owen Earl перерисовал Futura Пауля Реннера 1927 года: строгая геометрия, круглые «о», высокие выносные, ни одного лишнего изгиба. Долго жил только латиницей, но в актуальной версии кириллица нарисована полноценно — с «д», «ж», «я» и «ё». Геометрия Futura с кириллическим характером: редкое сочетание.",
+    stack: '"Jost", sans-serif', size: 30, weight: 500
+  },
+  {
+    n: 2, family: "Onest", cat: "modern", kind: "Современное",
+    weights: "100–900 (переменный)",
+    note: "Свежий гротеск, сделанный вокруг кириллицы: правильные «д», «л», «я» без латинских компромиссов. Спокойнее Unbounded — годится и в подписи, и в цифры. Хороший вариант «весь интерфейс одним шрифтом».",
+    stack: '"Onest", sans-serif', size: 30, weight: 600
+  },
+  {
+    n: 3, family: "Sofia Sans", cat: "modern", kind: "Современное · узкое",
+    weights: "100–1000 (переменный)",
+    note: "Узкий техно-гротеск с очень большим диапазоном насыщенности. Экономит ширину в списках слоёв и в шапке, при этом не выглядит «сжатым Arial». В широком начертании — уже другой характер.",
+    stack: '"Sofia Sans", sans-serif', size: 30, weight: 600
+  },
+  {
+    n: 4, family: "Wix Madefor Display", cat: "modern", kind: "Современное · характерное",
+    weights: "400–800",
+    note: "Геометрия с подрезанными диагоналями и чуть «надкушенными» стыками. Заметно нетипично, но не мешает читать. Для заголовков есть парный Wix Madefor Text — им же набирается мелкий текст.",
+    stack: '"Wix Madefor Display", sans-serif', size: 29, weight: 600
+  },
+  {
+    n: 5, family: "Commissioner", cat: "modern", kind: "Современное · расклешённые штрихи",
+    weights: "100–900 (переменный)",
+    note: "У концов штрихов лёгкий «раструб» — приём из каллиграфии, редкий в гротесках. Из-за этого текст выглядит дороже обычного UI-шрифта, а на мобильном не теряет чёткости.",
+    stack: '"Commissioner", sans-serif', size: 29, weight: 500
+  },
+  {
+    n: 6, family: "Geologica", cat: "modern", kind: "Современное · техно",
+    weights: "100–900 (переменный)",
+    note: "Суховатый инженерный гротеск с широкими пропорциями: ощущение картографического прибора. Лаконичен, но не безликий. Свободно живёт рядом с иконками в 1.8 px.",
+    stack: '"Geologica", sans-serif', size: 29, weight: 500
+  },
+  {
+    n: 7, family: "Old Standard TT", cat: "revival", kind: "Забытое старое",
+    weights: "400 / 700 / курсив",
+    note: "Возрождение академической антиквы XIX века: засечки, длинные выносные, «книжная» кириллица. Прямо просится в атлас и в название точки. Для интерфейса — только крупные заголовки и цифры, иначе на телефоне расплывается.",
+    stack: '"Old Standard TT", serif', size: 28, weight: 400
+  },
+  {
+    n: 8, family: "Cormorant", cat: "revival", kind: "Забытое старое · дисплейное",
+    weights: "300–700 (переменный)",
+    note: "Возрождённый Garamond с тонкими штрихами и высоким контрастом. Очень красивые цифры и заголовки, но текстовый кегль — не его работа. Хорош как акцент поверх гротеска: два шрифта, каждый на своём месте.",
+    stack: '"Cormorant", serif', size: 32, weight: 500
+  },
+  {
+    n: 9, family: "Yeseva One", cat: "revival", kind: "Забытое старое · декоративное",
+    weights: "400",
+    note: "Дисплейная антиква с кириллическим характером: «ж», «ъ», «я» держат форму, латиница не выглядит приклеенной. Одно начертание — только для имени приложения и крупных заголовков.",
+    stack: '"Yeseva One", serif', size: 30, weight: 400
+  },
+  {
+    n: 10, family: "Arsenal", cat: "revival", kind: "Книжное · гуманистическое",
+    weights: "400 / 700 / курсив",
+    note: "Гуманистический шрифт с кириллицей в основе и лёгким перьевым наклоном в штрихах. Читается как старая печать, но остаётся современным. В паре с грубым гротеском даёт «издательский» вид.",
+    stack: '"Arsenal", serif', size: 29, weight: 400
+  },
+  {
+    n: 11, family: "Podkova", cat: "revival", kind: "Слэб",
+    weights: "400–800 (переменный)",
+    note: "Брусковая антиква с тёплым, почти вывесочным характером: засечки толстые, буквы приземистые. Необычно для картографии — зато точки и подписи запоминаются.",
+    stack: '"Podkova", serif', size: 27, weight: 500
+  },
+  {
+    n: 12, family: "Literata", cat: "revival", kind: "Книжное · для чтения",
+    weights: "200–900 + курсив (переменный)",
+    note: "Сделана для чтения длинного текста, кириллица полноценная. В приложении пригодится там, где много описаний и заметок к точкам. Как единственный шрифт интерфейса — мягковата.",
+    stack: '"Literata", serif', size: 27, weight: 400
+  },
+  {
+    n: 13, family: "Martian Mono", cat: "tech", kind: "Техничное · моноширинное",
+    weights: "100–800 (переменный)",
+    note: "Моноширинный гротеск с кириллицей — идеален для координат, масштаба, размера тайла, отладочных значений: цифры не «прыгают». Как единственный шрифт — слишком технично, а вот второй ролью в приложении работает отлично.",
+    stack: '"Martian Mono", monospace', size: 22, weight: 400
+  },
+  {
+    n: 14, family: "Oswald", cat: "tech", kind: "Техничное · конденсированное",
+    weights: "200–700 (переменный)",
+    note: "Конденсированный вывесочный гротеск: много текста на узкой полосе мобильного экрана. «Английская» геометрия при этом с честной кириллицей. Заголовки — да, пояснения — нет.",
+    stack: '"Oswald", sans-serif', size: 28, weight: 500
+  },
+  {
+    n: 15, family: "Exo 2", cat: "tech", kind: "Техничное · футуристичное",
+    weights: "100–900 + курсив (переменный)",
+    note: "Футуристичный гротеск с почти «приборной» геометрией, кириллица есть. Даёт приложению оттенок навигационного оборудования. Ровно тот случай, когда нетипичность — плюс, а не украшение.",
+    stack: '"Exo 2", sans-serif', size: 28, weight: 500
+  },
+  {
+    n: 16, family: "Alumni Sans", cat: "tech", kind: "Техничное · спортивное",
+    weights: "100–900 + курсив (переменный)",
+    note: "Сильно конденсированный; на телефоне позволяет держать крупные цифры без переносов. Кириллица узкая, но не ломается. Хорош в панелях, где каждая точка ширины на счету.",
+    stack: '"Alumni Sans", sans-serif', size: 30, weight: 500
+  },
+  {
+    n: 17, family: "Manrope", cat: "baseline", kind: "Для сравнения",
+    weights: "200–800 (переменный)",
+    note: "Полугеометрический гротеск с кириллицей от украинского дизайнера. Ближайший «спокойный» ориентир: если нетипичный вариант покажется слишком смелым, откатываемся сюда.",
+    stack: '"Manrope", sans-serif', size: 28, weight: 500
+  },
+  {
+    n: 18, family: "Golos Text", cat: "baseline", kind: "Сейчас в проекте",
+    weights: "400 / 500 / 600 / 700",
+    note: "Текущий шрифт приложения. Для сравнения: сбалансированный, но «ровно хороший» — именно его хочется чем-то заменить.",
+    stack: '"Golos Text", sans-serif', size: 28, weight: 500
+  }
+];
+
+const RU = "Съешь же ещё этих мягких французских булок, да выпей чаю. Широкая электрификация южных губерний даст мощный толчок подъёму сельского хозяйства.";
+const EN = "Sphinx of black quartz, judge my vow — 0123456789 · Layers, Routes, Offline 2.5 km";
+
+function card(f, index) {
+  const el = document.createElement("article");
+  el.className = "card";
+  el.dataset.cat = f.cat;
+  el.dataset.family = f.family;
+
+  el.innerHTML = `
+    <div class="card-head">
+      <div class="num">${String(index).padStart(2, "0")}</div>
+      <h2 class="family" style="font-family:${f.stack};font-weight:${f.weight};font-size:${f.size}px">${f.family}</h2>
+      <div class="kind">${f.kind}</div>
+      <p class="note">${f.note}</p>
+    </div>
+    <div class="body" style="font-family:${f.stack};font-weight:${f.weight}">
+      <p class="sample-ru">${RU}</p>
+      <p class="sample-en">${EN}</p>
+      <div class="ui-row">
+        <span class="ui-pill accent">Проложить маршрут</span>
+        <span class="ui-pill">Слои</span>
+        <span class="ui-pill">Метки</span>
+        <span class="ui-coords">55.751244 N · 37.618423 E · z16</span>
+      </div>
+    </div>
+    <div class="card-foot">
+      <span class="weights">Начертания: ${f.weights}</span>
+      <div class="actions">
+        <a class="btn" href="https://fonts.google.com/specimen/${encodeURIComponent(f.family).replace(/%20/g, "+")}" target="_blank" rel="noopener">Google Fonts</a>
+        <button class="btn primary pick" type="button">Выбрать</button>
+      </div>
+    </div>`;
+
+  el.querySelector(".pick").addEventListener("click", () => pick(f.family, el));
+  return el;
+}
+
+function pick(family, el) {
+  document.querySelectorAll(".card").forEach(c => c.classList.remove("is-picked"));
+  el.classList.add("is-picked");
+  document.getElementById("pickedName").textContent = family;
+  document.getElementById("pickedHint").textContent = "напишите это имя в чат — поставлю в проект";
+  document.getElementById("pickedName").scrollIntoView({ block: "nearest" });
+}
+
+const grid = document.getElementById("grid");
+FONTS.forEach((f, i) => grid.appendChild(card(f, i + 1)));
+
+document.getElementById("chips").addEventListener("click", e => {
+  const chip = e.target.closest(".chip");
+  if (!chip) return;
+  document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === chip)));
+  const filter = chip.dataset.filter;
+  document.querySelectorAll(".card").forEach(c => {
+    c.classList.toggle("hidden", filter !== "all" && c.dataset.cat !== filter);
+  });
+});
+
+const size = document.getElementById("size");
+const sizeOut = document.getElementById("sizeOut");
+size.addEventListener("input", () => {
+  document.documentElement.style.setProperty("--preview", size.value + "px");
+  sizeOut.textContent = size.value + " px";
+});
+</script>
+</body>
+</html>
