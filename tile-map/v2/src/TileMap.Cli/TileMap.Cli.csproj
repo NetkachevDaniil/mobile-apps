@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Консольный вариант: те же возможности без окна.
+       Нужен для демонстрации командной строки и проверки кеша. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>TileMap.Cli</RootNamespace>
+    <AssemblyName>tilemap</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TileMap.Core\TileMap.Core.csproj" />
+  </ItemGroup>
+
+</Project>

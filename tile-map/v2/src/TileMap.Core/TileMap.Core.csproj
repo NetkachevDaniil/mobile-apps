@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Библиотека с логикой карты. Она не знает про интерфейс:
+       её можно подключить к окну, консоли или веб-службе. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>TileMap.Core</RootNamespace>
+  </PropertyGroup>
+
+</Project>

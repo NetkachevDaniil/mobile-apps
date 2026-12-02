@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Оконное приложение на WPF. Вся логика карты лежит в TileMap.Core,
+       здесь остаётся только отображение и реакция на действия пользователя. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>TileMap.Desktop</RootNamespace>
+    <AssemblyName>TileMap</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\tilemap.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TileMap.Core\TileMap.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Шрифт Golos Text: в нём согласованы кириллица и латиница,
+         поэтому русский и английский интерфейс выглядят одинаково. -->
+    <Resource Include="Assets\Fonts\*.ttf" />
+
+    <!-- Значок окна берётся из того же файла, что и значок exe. -->
+    <Resource Include="Assets\tilemap.ico" />
+  </ItemGroup>
+
+</Project>

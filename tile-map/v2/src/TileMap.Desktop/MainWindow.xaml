@@ -1,0 +1,202 @@
+<Window x:Class="TileMap.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:TileMap.Desktop.Controls"
+        Title="TileMap"
+        Icon="/Assets/tilemap.ico"
+        Width="430"
+        Height="880"
+        MinWidth="380"
+        MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        WindowState="Maximized"
+        Background="{DynamicResource Brush.Window}"
+        FontFamily="{StaticResource AppFont}"
+        TextOptions.TextFormattingMode="Ideal">
+
+    <Grid x:Name="Root">
+
+        <!-- Сама карта занимает всё окно. -->
+        <controls:MapCanvas x:Name="Map" />
+
+        <!-- Верхний левый угол: текущая подложка и переключатель языка. -->
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Margin="14">
+            <Button x:Name="SourceButton" Style="{StaticResource ChipButton}" />
+            <Button x:Name="LanguageButton" Style="{StaticResource ChipButton}" Margin="8,0,0,0" />
+        </StackPanel>
+
+        <!-- Список видов карты: раскрывается от плашки с названием подложки. -->
+        <Popup x:Name="SourceMenu"
+               PlacementTarget="{Binding ElementName=SourceButton}"
+               Placement="Bottom"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               PopupAnimation="Fade"
+               VerticalOffset="6">
+            <Border Style="{StaticResource FloatingPanel}" Padding="6" MinWidth="240">
+                <ScrollViewer MaxHeight="420" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="SourceMenuContent" />
+                </ScrollViewer>
+            </Border>
+        </Popup>
+
+        <!-- Правая колонка инструментов. -->
+        <Border Style="{StaticResource FloatingPanel}"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="14"
+                Padding="4">
+            <StackPanel>
+                <Button x:Name="ZoomInButton" Style="{StaticResource IconButton}" />
+                <Button x:Name="ZoomOutButton" Style="{StaticResource IconButton}" />
+                <Border Height="1" Margin="8,6" Background="{DynamicResource Brush.Line}" />
+                <Button x:Name="MarkerButton" Style="{StaticResource IconButton}" />
+                <Button x:Name="MeasureButton" Style="{StaticResource IconButton}" />
+                <Button x:Name="LocateButton" Style="{StaticResource IconButton}" />
+                <Button x:Name="FeaturesButton" Style="{StaticResource IconButton}" />
+                <Button x:Name="LayersButton" Style="{StaticResource IconButton}" />
+                <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Масштаб и уровень: цифра над линией, как на бумажной карте. -->
+        <Border x:Name="ScalePanel"
+                Style="{StaticResource FloatingPanel}"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Margin="14"
+                Padding="12,9">
+            <StackPanel>
+                <TextBlock x:Name="ScaleText" Style="{StaticResource Body}" FontWeight="SemiBold" />
+                <Border x:Name="ScaleLine"
+                        Height="3"
+                        Margin="0,6,0,0"
+                        HorizontalAlignment="Left"
+                        Background="{DynamicResource Brush.Text}"
+                        BorderBrush="{DynamicResource Brush.Text}" />
+                <TextBlock x:Name="CursorText" Style="{StaticResource Muted}" Margin="0,6,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Авторство карты: его требуют условия поставщиков. -->
+        <Border HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="14"
+                Padding="8,4"
+                CornerRadius="6"
+                Background="{DynamicResource Brush.Surface}"
+                Opacity="0.92">
+            <TextBlock x:Name="AttributionText" Style="{StaticResource Muted}" FontSize="11" />
+        </Border>
+
+        <!-- Карточка инструмента: подсказка и кнопки «Готово» / «Отмена». -->
+        <Border x:Name="ToolCard"
+                Style="{StaticResource FloatingPanel}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="14,14,14,86"
+                Padding="14,10"
+                Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="ToolHint" Style="{StaticResource Body}" VerticalAlignment="Center" />
+                <Button x:Name="UndoButton" Style="{StaticResource FlatButton}" Margin="12,0,0,0" />
+                <Button x:Name="FinishButton" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" />
+                <Button x:Name="CancelButton" Style="{StaticResource FlatButton}" Margin="8,0,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Карточка выделенного объекта. -->
+        <Border x:Name="FeatureCard"
+                Style="{StaticResource FloatingPanel}"
+                MinWidth="320"
+                MaxWidth="440"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Margin="14,14,14,86"
+                Padding="14"
+                Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="FeatureTitle" Style="{StaticResource Title}" TextWrapping="Wrap" />
+                <TextBlock x:Name="FeatureInfo" Style="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                <TextBox x:Name="FeatureNameBox" Style="{StaticResource InputBox}" Margin="0,10,0,0" />
+                <WrapPanel Margin="0,12,0,0">
+                    <Button x:Name="FeatureRenameButton" Style="{StaticResource FlatButton}" Margin="0,0,8,0" />
+                    <Button x:Name="FeatureDeleteButton" Style="{StaticResource FlatButton}" Margin="0,0,8,0" />
+                    <Button x:Name="FeatureCloseButton" Style="{StaticResource FlatButton}" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Затемнение под выдвижными панелями. -->
+        <Border x:Name="Dimmer"
+                Background="#40000000"
+                Visibility="Collapsed"
+                MouseLeftButtonDown="OnDimmerClick" />
+
+        <!-- Правая выдвижная панель. -->
+        <Border x:Name="SidePanel"
+                Width="360"
+                HorizontalAlignment="Right"
+                Background="{DynamicResource Brush.Surface}"
+                BorderBrush="{DynamicResource Brush.Line}"
+                BorderThickness="1,0,0,0"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid Margin="18,16,12,10">
+                    <TextBlock x:Name="SidePanelTitle" Style="{StaticResource Title}" VerticalAlignment="Center" />
+                    <Button x:Name="SidePanelCloseButton"
+                            Style="{StaticResource IconButton}"
+                            HorizontalAlignment="Right" />
+                </Grid>
+
+                <ScrollViewer Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="SidePanelContent" Margin="18,0,18,24" />
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Справка по клавишам: открывается по F1. -->
+        <Border x:Name="HelpPanel"
+                Style="{StaticResource FloatingPanel}"
+                Width="520"
+                MaxHeight="620"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Padding="22"
+                Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="HelpTitle" Style="{StaticResource Title}" />
+                <ScrollViewer MaxHeight="470" VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+                    <StackPanel x:Name="HelpContent" />
+                </ScrollViewer>
+                <Button x:Name="HelpCloseButton"
+                        Style="{StaticResource PrimaryButton}"
+                        HorizontalAlignment="Right"
+                        Margin="0,14,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Короткое сообщение о результате действия. -->
+        <Border x:Name="Toast"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="14,74,14,0"
+                Padding="14,8"
+                CornerRadius="9"
+                Background="{DynamicResource Brush.Accent}"
+                Visibility="Collapsed">
+            <TextBlock x:Name="ToastText" Style="{StaticResource Body}" Foreground="{DynamicResource Brush.AccentText}" />
+        </Border>
+
+    </Grid>
+</Window>
