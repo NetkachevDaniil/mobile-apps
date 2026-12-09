@@ -60,7 +60,8 @@ public sealed class TileStore : IDisposable
 
     /// <summary>Папка, в которой лежат тайлы этой карты.</summary>
     public string Folder => _folder;
-/// <summary>Путь файла тайла внутри кеша.</summary>
+
+    /// <summary>Путь файла тайла внутри кеша.</summary>
     public string GetTilePath(TileIndex tile) => Path.Combine(
         _folder,
         tile.Zoom.ToString(CultureInfo.InvariantCulture),
@@ -274,8 +275,8 @@ public sealed class TileStore : IDisposable
                 return hasFile ? ReadCached(tile, path) : null;
             }
 
-            // 204 — у поставщика здесь просто нет карты: так ведёт себя 2ГИС
-            // вне России и СНГ. Это не сбой, в счётчик ошибок такое не пишем.
+            // 204 — у поставщика здесь просто нет карты. Это не сбой,
+            // в счётчик ошибок такое не пишем.
             if (response.StatusCode == HttpStatusCode.NoContent)
             {
                 ForgetTileIsMissing(path);

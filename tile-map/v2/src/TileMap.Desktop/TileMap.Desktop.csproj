@@ -4,7 +4,11 @@
        здесь остаётся только отображение и реакция на действия пользователя. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- Версия платформы нужна ради службы геолокации Windows
+         (Windows.Devices.Geolocation): она считает положение по Wi-Fi. -->
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <WindowsSdkPackageVersion>10.0.19041.87</WindowsSdkPackageVersion>
     <UseWPF>true</UseWPF>
     <RootNamespace>TileMap.Desktop</RootNamespace>
     <AssemblyName>TileMap</AssemblyName>

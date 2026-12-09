@@ -20,7 +20,6 @@ public class TileSourceTests
     private static TileSource Yandex => TileSource.CreateDefaults().First(source => source.Id == "yandex");
     private static TileSource YandexSat => TileSource.CreateDefaults().First(source => source.Id == "yandex-sat");
     private static TileSource Google => TileSource.CreateDefaults().First(source => source.Id == "google");
-    private static TileSource TwoGis => TileSource.CreateDefaults().First(source => source.Id == "2gis");
 
     /// <summary>Карта с буквенными поддоменами — таких в списке больше нет, собираем в тесте.</summary>
     private static TileSource Lettered => new()
@@ -81,15 +80,25 @@ public class TileSourceTests
     }
 
     [Fact]
-    public void Yandex_Address_Uses_Ellipsoidal_Row()
+    public void Yandex_Row_Is_Converted_Before_The_Address_Is_Built()
     {
         // Москва, 16-й уровень: сферическая строка 20488, эллипсоидальная 20545.
         // Если отправить сферическую, Яндекс покажет другое место.
-        Uri uri = Yandex.GetTileUri(new TileIndex(39616, 20488, 16));
+        TileIndex source = Yandex.ToSourceTile(new TileIndex(39616, 20488, 16));
+        Uri uri = Yandex.GetTileUri(source);
 
+        Assert.Equal(new TileIndex(39616, 20545, 16), source);
         Assert.Contains("x=39616", uri.AbsoluteUri);
         Assert.Contains("y=20545", uri.AbsoluteUri);
         Assert.Equal(TileProjection.EllipsoidalMercator, Yandex.Projection);
+    }
+
+    [Fact]
+    public void Spherical_Source_Keeps_The_Tile_As_Is()
+    {
+        TileIndex tile = new(39616, 20488, 16);
+
+        Assert.Equal(tile, Osm.ToSourceTile(tile));
     }
 
     [Fact]
@@ -108,13 +117,6 @@ public class TileSourceTests
 
         Assert.Contains("core-sat.maps.yandex.net", uri.AbsoluteUri);
         Assert.Contains("l=sat", uri.AbsoluteUri);
-    }
-
-    [Fact]
-    public void TwoGis_Announces_Limited_Coverage()
-    {
-        Assert.Equal("Россия и СНГ", TwoGis.Coverage);
-        Assert.Equal(string.Empty, Osm.Coverage);
     }
 
     [Fact]
@@ -165,11 +167,11 @@ public class TileSourceTests
         Assert.Contains("google-hyb", ids);
         Assert.Contains("google-ter", ids);
         Assert.Contains("sat", ids);
-        Assert.Contains("2gis", ids);
 
-        // CARTO отдавал пустые квадраты — из списка убран совсем.
+        // CARTO отдавал пустые квадраты, 2ГИС убран из приложения — обоих нет.
         Assert.DoesNotContain("light", ids);
         Assert.DoesNotContain("dark", ids);
+        Assert.DoesNotContain("2gis", ids);
     }
 
     [Fact]

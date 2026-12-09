@@ -112,8 +112,8 @@ public static class TileMath
 
     /// <summary>
     /// То же, но без округления: целая часть — номер строки, дробная — насколько
-    /// широта смещена внутри строки. По дробной части выравнивается картинка,
-    /// иначе подложка Яндекса съезжает на долю тайла.
+    /// широта смещена внутри строки. Целая часть даёт адрес тайла у Яндекса,
+    /// а <see cref="EllipsoidalRowLatitude"/> — место этой строки на экране.
     /// </summary>
     /// <param name="latitude">Широта в градусах.</param>
     /// <param name="zoom">Уровень сетки.</param>
@@ -127,6 +127,33 @@ public static class TileMath
             Math.Tan((Math.PI / 4.0) + (phi / 2.0)) * Math.Pow(ratio, Eccentricity / 2.0));
 
         return (1.0 - (mercator / Math.PI)) / 2.0 * perAxis;
+    }
+
+    /// <summary>
+    /// Широта северной границы строки эллипсоидальной сетки — обратная к
+    /// <see cref="EllipsoidalRowFraction"/>. По ней тайл Яндекса ставится на экран
+    /// точно по своей широте: соседние строки стыкуются без щелей, и поправка
+    /// на долю тайла больше не нужна.
+    /// </summary>
+    /// <param name="row">Номер строки в эллипсоидальной сетке.</param>
+    /// <param name="zoom">Уровень сетки.</param>
+    public static double EllipsoidalRowLatitude(int row, int zoom)
+    {
+        int perAxis = TilesPerAxis(zoom);
+        double mercator = Math.PI * (1.0 - (2.0 * row / perAxis));
+        double t = Math.Exp(-mercator);
+
+        // Обратная проекция не выражается формулой: итерация Снайдера
+        // сходится за пару шагов с точностью до долей угловой секунды.
+        double phi = (Math.PI / 2.0) - (2.0 * Math.Atan(t));
+        for (int step = 0; step < 6; step++)
+        {
+            double sin = Math.Sin(phi);
+            double ratio = (1.0 - (Eccentricity * sin)) / (1.0 + (Eccentricity * sin));
+            phi = (Math.PI / 2.0) - (2.0 * Math.Atan(t * Math.Pow(ratio, Eccentricity / 2.0)));
+        }
+
+        return phi * 180.0 / Math.PI;
     }
 
     /// <summary>Долгота в пределах -180…180, чтобы карта сшивалась на 180-м меридиане.</summary>

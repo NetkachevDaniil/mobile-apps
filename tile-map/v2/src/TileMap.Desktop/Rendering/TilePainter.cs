@@ -33,34 +33,21 @@ public static class TilePainter
     {
         context.DrawRectangle(Palette.Brush(backdrop), null, new Rect(0, 0, camera.Width, camera.Height));
 
-        // У эллипсоидального Меркатора (Яндекс) строки не совпадают с нашей
-        // сеткой на долю тайла: поднимаем всю подложку, иначе место уезжает.
-        double shift = store.Source.ProjectionShift(camera.Center.Latitude, camera.RenderZoom);
-        bool lifted = shift > 0.0001;
+        TileSource source = store.Source;
 
-        if (lifted)
+        foreach (TileIndex tile in VisibleTiles(camera, source))
         {
-            context.PushClip(new RectangleGeometry(new Rect(0, 0, camera.Width, camera.Height)));
-        }
-
-        foreach (TileIndex tile in VisibleTiles(camera, lifted))
-        {
-            Rect rect = ScreenRect(camera, tile);
+            Rect rect = ScreenRect(camera, source, tile);
 
             if (tiles.TryGet(tile) is { } image)
             {
-                context.DrawImage(image, Inflate(Lift(rect, shift)));
-                DrawOverlay(context, overlay, overlayStore, tile, rect, shift, language);
+                context.DrawImage(image, Inflate(rect));
+                DrawOverlay(context, overlay, overlayStore, tile, rect, language);
                 continue;
             }
 
             tiles.Request(store, tile, language);
-            DrawFromAncestor(context, camera, tiles, tile, rect, shift);
-        }
-
-        if (lifted)
-        {
-            context.Pop();
+            DrawFromAncestor(context, camera, tiles, source, tile, rect);
         }
 
         if (veil.A > 0)
@@ -76,13 +63,35 @@ public static class TilePainter
     }
 
     /// <summary>
-    /// Прямоугольник тайла на экране. Считается по долям мира, поэтому
-    /// работает и для тайлов другого уровня.
+    /// Прямоугольник тайла на экране. У Яндекса строка сетки своя, поэтому
+    /// высота берётся не из общего шага, а из широт этой конкретной строки.
     /// </summary>
-    public static Rect ScreenRect(MapCamera camera, TileIndex tile) =>
-        ScreenRect(camera, tile.X, tile.Y, tile.Zoom);
+    private static Rect ScreenRect(MapCamera camera, TileSource source, TileIndex tile)
+    {
+        Rect sheet = SheetRect(camera, tile.X, tile.Y, tile.Zoom);
+        if (source.Projection != TileProjection.EllipsoidalMercator)
+        {
+            return sheet;
+        }
 
-    private static Rect ScreenRect(MapCamera camera, int x, int y, int zoom)
+        // Картинка Яндекса нарезана по эллипсоидальной сетке: ставим её ровно
+        // между широтами своей строки. Тогда соседние строки стыкуются пиксель
+        // в пиксель, и никакой дробной поправки на долю тайла не нужно —
+        // именно она оставляла горизонтальные линии на стыках.
+        double longitude = TileMath.TileToGeo(tile).Longitude;
+        double top = camera
+            .ToScreen(new GeoPoint(TileMath.EllipsoidalRowLatitude(tile.Y, tile.Zoom), longitude)).Y;
+        double bottom = camera
+            .ToScreen(new GeoPoint(TileMath.EllipsoidalRowLatitude(tile.Y + 1, tile.Zoom), longitude)).Y;
+
+        return new Rect(sheet.X, top, sheet.Width, bottom - top);
+    }
+
+    /// <summary>
+    /// Квадрат тайла по долям мира: считается без учёта проекции поставщика,
+    /// поэтому годится и для картинки другого уровня.
+    /// </summary>
+    private static Rect SheetRect(MapCamera camera, int x, int y, int zoom)
     {
         int renderZoom = camera.RenderZoom;
         double world = TileMath.WorldSize(renderZoom);
@@ -110,31 +119,35 @@ public static class TilePainter
     }
 
     /// <summary>
-    /// Видимые тайлы, а для поднятой подложки — ещё и строка снизу: она
-    /// закрывает полосу, которую освободил сдвиг.
+    /// Видимые тайлы. Для карт в эллипсоидальном Меркаторе строки считаются
+    /// прямо в сетке поставщика: иначе на стыке двух строк не хватает тайла.
     /// </summary>
-    private static IReadOnlyList<TileIndex> VisibleTiles(MapCamera camera, bool lifted)
+    private static IReadOnlyList<TileIndex> VisibleTiles(MapCamera camera, TileSource source)
     {
         IReadOnlyList<TileIndex> visible = camera.VisibleTiles();
-        if (!lifted)
+        if (source.Projection != TileProjection.EllipsoidalMercator)
         {
             return visible;
         }
 
-        int perAxis = TileMath.TilesPerAxis(camera.RenderZoom);
-        int bottom = visible.Max(tile => tile.Y);
-        if (bottom + 1 >= perAxis)
+        int zoom = camera.RenderZoom;
+        int perAxis = TileMath.TilesPerAxis(zoom);
+        int firstRow = Math.Clamp(TileMath.EllipsoidalRow(camera.ToGeo(0, 0).Latitude, zoom), 0, perAxis - 1);
+        int lastRow = Math.Clamp(
+            TileMath.EllipsoidalRow(camera.ToGeo(0, camera.Height).Latitude, zoom),
+            0,
+            perAxis - 1);
+
+        List<TileIndex> rows = [];
+        foreach (int column in visible.Select(tile => tile.X).Distinct())
         {
-            return visible;
+            for (int row = firstRow; row <= lastRow; row++)
+            {
+                rows.Add(new TileIndex(column, row, zoom));
+            }
         }
 
-        List<TileIndex> extended = [.. visible];
-        foreach (TileIndex tile in visible.Where(tile => tile.Y == bottom))
-        {
-            extended.Add(new TileIndex(tile.X, bottom + 1, tile.Zoom));
-        }
-
-        return extended;
+        return rows;
     }
 
     /// <summary>
@@ -147,7 +160,6 @@ public static class TilePainter
         TileStore? overlayStore,
         TileIndex tile,
         Rect rect,
-        double shift,
         string language)
     {
         if (overlay is null || overlayStore is null)
@@ -157,7 +169,7 @@ public static class TilePainter
 
         if (overlay.TryGet(tile) is { } labels)
         {
-            context.DrawImage(labels, Inflate(Lift(rect, shift)));
+            context.DrawImage(labels, Inflate(rect));
             return;
         }
 
@@ -171,9 +183,9 @@ public static class TilePainter
         DrawingContext context,
         MapCamera camera,
         TileImageCache tiles,
+        TileSource source,
         TileIndex tile,
-        Rect tileRect,
-        double shift)
+        Rect tileRect)
     {
         TileIndex ancestor = tile;
 
@@ -191,7 +203,7 @@ public static class TilePainter
             }
 
             context.PushClip(new RectangleGeometry(tileRect));
-            context.DrawImage(image, Inflate(Lift(ScreenRect(camera, ancestor), shift)));
+            context.DrawImage(image, Inflate(ScreenRect(camera, source, ancestor)));
             context.Pop();
             return;
         }
@@ -216,10 +228,6 @@ public static class TilePainter
             context.DrawLine(pen, new Point(0, y), new Point(camera.Width, y));
         }
     }
-
-    /// <summary>Поднимает картинку на долю тайла: так её строки совпадают с нашей сеткой.</summary>
-    private static Rect Lift(Rect rect, double shift) =>
-        shift <= 0 ? rect : new Rect(rect.X, rect.Y - (shift * rect.Height), rect.Width, rect.Height);
 
     /// <summary>Чуть увеличивает прямоугольник: иначе между тайлами видна щель.</summary>
     private static Rect Inflate(Rect rect) =>

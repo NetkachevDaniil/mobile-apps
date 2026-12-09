@@ -70,14 +70,6 @@ public partial class MainWindow
             ? string.Join(" · ", styles.Select(style => StyleLabel(style)))
             : Loc.T("providers.needKey");
 
-        // Часть поставщиков покрывает не всю Землю: без этой подписи
-        // пустые квадраты выглядят как поломка (2ГИС вне России и СНГ).
-        string coverage = styles.Select(style => style.Coverage).FirstOrDefault(text => text.Length > 0) ?? string.Empty;
-        if (coverage.Length > 0)
-        {
-            state = $"{state} · {Loc.T("providers.coverage")}: {coverage}";
-        }
-
         TextBlock subtitle = Label(state, "Muted");
         subtitle.FontSize = 11.5;
         subtitle.TextWrapping = TextWrapping.Wrap;

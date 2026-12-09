@@ -69,12 +69,6 @@ public sealed record TileSource
     /// </summary>
     public TileProjection Projection { get; init; }
 
-    /// <summary>
-    /// Где поставщик вообще покрывает Землю. Пусто — покрытие мировое.
-    /// Нужно, чтобы пустые тайлы не выглядели поломкой.
-    /// </summary>
-    public string Coverage { get; init; } = string.Empty;
-
     /// <summary>Ключ семейства: если не задан, семейство совпадает с идентификатором.</summary>
     public string FamilyId => string.IsNullOrEmpty(Family) ? Id : Family;
 
@@ -85,7 +79,6 @@ public sealed record TileSource
         "google" => "Google",
         "osm" => "OpenStreetMap",
         "topo" => "OpenTopoMap",
-        "2gis" => "2ГИС",
         "esri" => "Esri",
         _ => Name,
     };
@@ -96,17 +89,11 @@ public sealed record TileSource
     /// <summary>Разрешена ли предварительная загрузка области (у общинных серверов — нет).</summary>
     public bool AllowsPrefetch { get; init; }
 
-    /// <summary>Тёмная карта: поверх неё нужны светлые подписи и линейка.</summary>
-    public bool IsDark { get; init; }
-
     /// <summary>Нужен ли ключ: он есть в шаблоне адреса.</summary>
     public bool NeedsKey => UrlTemplate.Contains("{key}", StringComparison.Ordinal);
 
     /// <summary>Источник можно использовать прямо сейчас.</summary>
     public bool IsConfigured => !NeedsKey || !string.IsNullOrWhiteSpace(ApiKey);
-
-    /// <summary>Короткая метка для кнопки: OSM, TOPO, 2GIS…</summary>
-    public string ShortName => Id.Length <= 4 ? Id.ToUpperInvariant() : Name;
 
     /// <summary>
     /// Стабильный фрагмент пути кеша. Считается из шаблона и ключа,
@@ -148,16 +135,10 @@ public sealed record TileSource
             throw new ArgumentOutOfRangeException(nameof(tile), $"Недопустимый тайл: {tile}.");
         }
 
-        // В эллипсоидальном Меркаторе совпадает только столбец: строку
-        // приходится пересчитывать, иначе карта уезжает по широте.
-        TileIndex request = Projection == TileProjection.EllipsoidalMercator
-            ? TileMath.ToEllipsoidalTile(tile)
-            : tile;
-
         string url = template
-            .Replace("{z}", request.Zoom.ToString(), StringComparison.Ordinal)
-            .Replace("{x}", request.X.ToString(), StringComparison.Ordinal)
-            .Replace("{y}", request.Y.ToString(), StringComparison.Ordinal)
+            .Replace("{z}", tile.Zoom.ToString(), StringComparison.Ordinal)
+            .Replace("{x}", tile.X.ToString(), StringComparison.Ordinal)
+            .Replace("{y}", tile.Y.ToString(), StringComparison.Ordinal)
             .Replace("{lang}", language == "en" ? "en_US" : "ru_RU", StringComparison.Ordinal)
             .Replace("{scale}", TilePixels > 256 ? "2" : "1", StringComparison.Ordinal)
             .Replace("{key}", Uri.EscapeDataString(ApiKey ?? string.Empty), StringComparison.Ordinal);
@@ -172,23 +153,13 @@ public sealed record TileSource
     }
 
     /// <summary>
-    /// На сколько долей тайла подложка смещена вниз относительно нашей сферической
-    /// сетки. У эллипсоидального Меркатора строка пересчитывается в другое целое
-    /// число, но широта внутри строки всё равно не совпадает — на эту долю
-    /// картинку надо поднять, иначе город уезжает на часть тайла.
+    /// Переводит тайл из общей сферической сетки в сетку самого поставщика.
+    /// Все адреса и файлы кеша считаются уже в этой сетке: у Яндекса строка
+    /// другая (для Москвы на z16 — 20545 вместо 20488).
     /// </summary>
-    /// <param name="latitude">Широта центра обзора.</param>
-    /// <param name="zoom">Уровень, на котором рисуется карта.</param>
-    public double ProjectionShift(double latitude, int zoom)
-    {
-        if (Projection != TileProjection.EllipsoidalMercator)
-        {
-            return 0;
-        }
-
-        double row = TileMath.EllipsoidalRowFraction(latitude, zoom);
-        return row - Math.Floor(row);
-    }
+    /// <param name="tile">Тайл в сферической сетке приложения.</param>
+    public TileIndex ToSourceTile(TileIndex tile) =>
+        Projection == TileProjection.EllipsoidalMercator ? TileMath.ToEllipsoidalTile(tile) : tile;
 
     /// <summary>
     /// Встроенный список карт. Ключи сюда не вписаны: их задаёт пользователь
@@ -261,21 +232,6 @@ public sealed record TileSource
             StyleName = "Гибрид",
             TilePixels = 512,
             Projection = TileProjection.EllipsoidalMercator,
-            MaxZoom = 19,
-            CacheDays = 30,
-        },
-        new()
-        {
-            Id = "2gis",
-            Name = "2ГИС Схема",
-            // Вне России и СНГ сервер отвечает 204 без картинки: покрытия нет.
-            Coverage = "Россия и СНГ",
-            UrlTemplate = "https://tile{s}.maps.2gis.com/tiles?x={x}&y={y}&z={z}&v=1&ts=online_hd&style=light&key={key}",
-            ApiKey = "900f37b4-7cc0-43d5-98bc-ed6313b02ce5",
-            Attribution = "© 2ГИС",
-            Family = "2gis",
-            StyleName = "Схема",
-            Subdomains = "0123",
             MaxZoom = 19,
             CacheDays = 30,
         },

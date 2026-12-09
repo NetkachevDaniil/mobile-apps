@@ -19,11 +19,6 @@ public static class Loc
         ["providers.styles"] = ["Виды карты", "Map styles"],
         ["providers.hint"] = ["Выберите вид карты, который нужен сейчас.", "Pick the map style you need now."],
         ["providers.family"] = ["Провайдер не выбран", "No provider selected"],
-        ["providers.coverage"] = ["покрытие", "coverage"],
-        ["coverage.boundary"] = ["Зона покрытия: {0}", "Coverage area: {0}"],
-        ["coverage.outside"] = ["{0} не покрывает этот регион — выберите другую карту", "{0} does not cover this region — pick another map"],
-        ["coverage.overviewOnly"] = ["{0}: здесь только обзорный масштаб (до z{1}) — подробной карты нет", "{0}: overview scale only (up to z{1}) — no detailed map here"],
-        ["status.zoomLocked"] = ["Приближение остановлено: у {0} здесь нет подробной карты", "Zoom stopped: {0} has no detailed map here"],
         ["style.Схема"] = ["Схема", "Scheme"],
         ["style.Спутник"] = ["Спутник", "Satellite"],
         ["style.Гибрид"] = ["Гибрид", "Hybrid"],
@@ -94,7 +89,7 @@ public static class Loc
         ["settings.importPhotos"] = ["Добавить фото с GPS", "Add GPS photos"],
         ["settings.help"] = ["Справка и горячие клавиши", "Help and shortcuts"],
         ["settings.folder"] = ["Папка данных", "Data folder"],
-        ["settings.about"] = ["© OpenStreetMap, OpenTopoMap, Яндекс, Google, 2ГИС, Esri", "© OpenStreetMap, OpenTopoMap, Yandex, Google, 2GIS, Esri"],
+        ["settings.about"] = ["© OpenStreetMap, OpenTopoMap, Яндекс, Google, Esri", "© OpenStreetMap, OpenTopoMap, Yandex, Google, Esri"],
         ["settings.emptyObjects"] = ["Пока ничего не нарисовано", "Nothing drawn yet"],
 
         // Сообщения.
@@ -111,9 +106,12 @@ public static class Loc
         ["status.areaStopped"] = ["Загрузка остановлена", "Download stopped"],
         ["status.noCoords"] = ["Введите координаты в виде 55.75, 37.62", "Enter coordinates like 55.75, 37.62"],
         ["status.locating"] = ["Определяю местоположение…", "Locating…"],
-        ["status.located"] = ["Вы примерно здесь: {0}", "You are about here: {0}"],
+        ["status.located"] = ["Вы здесь: {0}", "You are here: {0}"],
+        ["status.locatedApprox"] = ["Приблизительно здесь (по IP): {0}", "Approximately here (by IP): {0}"],
+        ["status.locationDenied"] = ["Доступ к геолокации закрыт — включите его в параметрах Windows", "Location access is off — allow it in Windows settings"],
         ["status.locationFailed"] = ["Не удалось определить местоположение", "Could not determine your location"],
         ["status.here"] = ["Вы здесь", "You are here"],
+        ["status.hereApprox"] = ["Вы примерно здесь", "You are about here"],
 
         // Диалоги и справка.
         ["dialog.saveTitle"] = ["Сохранить карту", "Save map"],

@@ -39,7 +39,7 @@ public sealed class TileCommand : IConsoleCommand
         TileSource source = settings.FindSource(sourceId)
             ?? throw new CommandLineException($"Карта «{sourceId}» не найдена. Список: tilemap sources");
 
-        TileIndex tile = TileMath.GeoToTile(point, Math.Clamp(zoom, 0, source.MaxZoom));
+        TileIndex tile = source.ToSourceTile(TileMath.GeoToTile(point, Math.Clamp(zoom, 0, source.MaxZoom)));
         Console.WriteLine($"Точка: {point.ToDisplayString()}");
         Console.WriteLine($"Карта: {source.Name}");
         Console.WriteLine($"Тайл:  {tile}");

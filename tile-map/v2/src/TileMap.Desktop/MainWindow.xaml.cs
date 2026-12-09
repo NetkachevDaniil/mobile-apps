@@ -89,7 +89,6 @@ public partial class MainWindow : Window
         _session.VisualChanged += (_, _) => Map.Refresh();
         _session.StateChanged += (_, _) => UpdateState();
         _session.Tiles.Ready += (_, _) => Map.Refresh();
-        _session.ZoomLimitChanged += OnZoomLimitChanged;
 
         Map.Session = _session;
         Map.MapClick += OnMapClick;
@@ -227,9 +226,6 @@ public partial class MainWindow : Window
         ScaleLine.Width = Math.Max(24, Math.Min(180, bar.Pixels));
         AttributionText.Text = _workspace.Source.Attribution;
 
-        // Дальше обзорного уровня карта не приближается: кнопка «+» гаснет.
-        ZoomInButton.IsEnabled = _session?.IsZoomLocked != true;
-
         UpdateCursor();
     }
 
@@ -298,31 +294,37 @@ public partial class MainWindow : Window
     private void OnLocate(object sender, RoutedEventArgs e) => _ = LocateAsync();
 
     /// <summary>
-    /// «Где я»: спрашивает примерные координаты по IP и подводит к ним карту.
-    /// Точность — город, зато не нужны разрешения системы и служба геолокации.
+    /// «Где я»: сначала спрашивает службу геолокации Windows (точность — дом),
+    /// а если она закрыта — примерные координаты по IP (точность — город).
+    /// Точка встаёт ровно в найденную координату и остаётся на ней.
     /// </summary>
     private async Task LocateAsync()
     {
         ShowToast(Loc.T("status.locating"));
 
-        using IpLocationService service = new();
-        GeoPoint? point = await service.TryLocateAsync();
+        using LocationService service = new();
+        LocationFix? fix = await service.FindAsync();
 
-        if (point is not { } located)
+        if (fix is not { } found)
         {
             ShowToast(Loc.T("status.locationFailed"));
             return;
         }
 
-        Session.Camera.SetView(located, Math.Max(Session.Camera.Zoom, 13));
+        // Приближаемся не сильнее, чем позволяет точность: по IP видно только город.
+        double zoom = found.IsExact
+            ? Math.Clamp(Session.Camera.Zoom, 15, 17)
+            : Math.Max(Session.Camera.Zoom, 13);
 
-        // Ставим точку в найденные координаты: видно, куда именно попали.
-        Session.PlaceHere(located);
+        Session.Camera.SetView(found.Point, zoom);
+        Session.SetUserLocation(found.Point, found.IsExact);
 
         Map.Refresh();
         UpdateView();
         UpdateState();
-        ShowToast(Loc.T("status.located", located.ToDisplayString()));
+
+        string coordinates = found.Point.ToDisplayString();
+        ShowToast(Loc.T(found.IsExact ? "status.located" : "status.locatedApprox", coordinates));
     }
 
     private void OnOpenLayers(object sender, RoutedEventArgs e) => ShowProviders();
@@ -455,26 +457,6 @@ public partial class MainWindow : Window
     {
         Map.Refresh();
         UpdateView();
-    }
-
-    /// <summary>
-    /// Предел приближения изменился. Когда упираемся в него, кнопка «+»
-    /// гаснет, а вверху появляется объяснение: подробной карты здесь нет.
-    /// </summary>
-    private void OnZoomLimitChanged(object? sender, EventArgs e)
-    {
-        if (_session is null)
-        {
-            return;
-        }
-
-        bool locked = _session.IsZoomLocked;
-        ZoomInButton.IsEnabled = !locked;
-
-        if (locked)
-        {
-            ShowToast(Loc.T("status.zoomLocked", _session.Workspace.Source.ProviderName));
-        }
     }
 
     private void CloseOverlays()

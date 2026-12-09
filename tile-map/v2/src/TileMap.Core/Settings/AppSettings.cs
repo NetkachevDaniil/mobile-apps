@@ -94,7 +94,7 @@ public sealed class AppSettings
     };
 
     /// <summary>Идентификаторы карт, которых больше нет в приложении.</summary>
-    private static readonly string[] RemovedSourceIds = ["light", "dark"];
+    private static readonly string[] RemovedSourceIds = ["light", "dark", "2gis"];
 
     /// <summary>
     /// Приводит список карт к текущей версии приложения: убирает исчезнувшие,
@@ -115,8 +115,7 @@ public sealed class AppSettings
             }
 
             // Настройки хранят адреса и подписи прошлых версий: берём свежие.
-            // Ключ пользователя не теряем, а если у него пусто — подставляем
-            // ключ из каталога (так 2ГИС работает сразу после обновления).
+            // Ключ пользователя при этом не теряем.
             string? saved = Sources[index].ApiKey;
             string? key = string.IsNullOrWhiteSpace(saved) ? template.ApiKey : saved;
             Sources[index] = template with { ApiKey = key };

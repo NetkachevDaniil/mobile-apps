@@ -86,7 +86,7 @@ public class TileMathTests
     [Fact]
     public void Ellipsoidal_Row_Fraction_Keeps_Part_Of_Tile()
     {
-        // Дробная часть нужна, чтобы поднять картинку внутри строки.
+        // Целая часть — строка тайла у Яндекса, дробная — место внутри строки.
         double fraction = TileMath.EllipsoidalRowFraction(55.751244, 16);
 
         Assert.Equal(20546, (int)Math.Floor(fraction));
@@ -97,5 +97,47 @@ public class TileMathTests
     public void Ellipsoidal_Row_Splits_World_In_Half_At_Equator()
     {
         Assert.Equal(512, TileMath.EllipsoidalRow(0, 10));
+    }
+
+    [Theory]
+    [InlineData(0.0, 10)]
+    [InlineData(55.751244, 16)]
+    [InlineData(69.0, 14)]
+    [InlineData(-33.87, 12)]
+    public void Ellipsoidal_Row_Latitude_Maps_Back_To_The_Same_Row(double latitude, int zoom)
+    {
+        // Обратный перевод — то, по чему картинка ставится на экран.
+        int row = TileMath.EllipsoidalRow(latitude, zoom);
+        double top = TileMath.EllipsoidalRowLatitude(row, zoom);
+
+        Assert.True(top >= latitude);
+        Assert.Equal(row, TileMath.EllipsoidalRowFraction(top, zoom), 6);
+    }
+
+    [Fact]
+    public void Ellipsoidal_Rows_Go_Down_The_Map()
+    {
+        Assert.True(TileMath.EllipsoidalRowLatitude(20545, 16) > TileMath.EllipsoidalRowLatitude(20546, 16));
+    }
+
+    [Fact]
+    public void Ellipsoidal_Row_Is_One_Tile_Tall_On_Screen()
+    {
+        // Соседние строки стыкуются: между ними нет ни щели, ни нахлёста —
+        // именно из-за дробной поправки раньше были видны горизонтальные линии.
+        const int zoom = 16;
+        (double _, double top) = TileMath.GeoToPixel(
+            new GeoPoint(TileMath.EllipsoidalRowLatitude(20545, zoom), 37.6), zoom);
+        (double _, double bottom) = TileMath.GeoToPixel(
+            new GeoPoint(TileMath.EllipsoidalRowLatitude(20546, zoom), 37.6), zoom);
+
+        Assert.InRange(bottom - top, TileMath.TileSize - 1, TileMath.TileSize + 1);
+    }
+
+    [Fact]
+    public void Ellipsoidal_Row_Latitude_Stays_Inside_The_World()
+    {
+        Assert.Equal(TileMath.MaxLatitude, TileMath.EllipsoidalRowLatitude(0, 0), 1);
+        Assert.Equal(-TileMath.MaxLatitude, TileMath.EllipsoidalRowLatitude(1, 0), 1);
     }
 }

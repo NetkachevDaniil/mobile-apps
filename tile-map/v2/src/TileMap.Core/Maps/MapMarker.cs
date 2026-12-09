@@ -11,6 +11,11 @@ public sealed record MapMarker : MapFeature
     /// <inheritdoc />
     public override GeoPoint Anchor => Location;
 
+    /// <summary>
+    /// Это метка «Вы здесь»: она рисуется особым значком, а не обычной булавкой.
+    /// </summary>
+    public bool IsUserLocation { get; init; }
+
     /// <inheritdoc />
     public override string KindName => "marker";
 

@@ -46,8 +46,10 @@ public sealed class PrefetchService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            // План строится в общей сетке, а хранилище работает в сетке поставщика.
+            TileIndex tile = _store.Source.ToSourceTile(plan[index]);
             TileLoadResult? result = await _store
-                .TryGetTileAsync(plan[index], language, cancellationToken: cancellationToken)
+                .TryGetTileAsync(tile, language, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
             if (result?.Origin == TileLoadOrigin.Network)

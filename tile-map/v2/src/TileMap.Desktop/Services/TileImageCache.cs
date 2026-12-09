@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using TileMap.Core.Geo;
 using TileMap.Core.Tiles;
@@ -23,12 +22,6 @@ public sealed class TileImageCache
 
     /// <summary>Очередной тайл готов: карту пора перерисовать.</summary>
     public event EventHandler? Ready;
-
-    /// <summary>
-    /// Стало известно, что нарисовано на тайле: подробная карта, фон
-    /// или заливка одним цветом. По этим замерам решается предел зума.
-    /// </summary>
-    public event EventHandler<TileDetailEventArgs>? DetailMeasured;
 
     /// <summary>Сколько картинок сейчас в памяти.</summary>
     public int Count => _images.Count;
@@ -67,12 +60,7 @@ public sealed class TileImageCache
                 return;
             }
 
-            (BitmapSource? bitmap, TileDetail detail) = await Task.Run(() =>
-            {
-                BitmapSource? decoded = Decode(result.Bytes);
-                return (decoded, decoded is null ? TileDetail.Unknown : Measure(decoded, result.Bytes.Length));
-            }).ConfigureAwait(false);
-
+            BitmapSource? bitmap = await Task.Run(() => Decode(result.Bytes)).ConfigureAwait(false);
             if (bitmap is null)
             {
                 return;
@@ -93,7 +81,6 @@ public sealed class TileImageCache
                 }
 
                 Remember(tile, bitmap);
-                DetailMeasured?.Invoke(this, new TileDetailEventArgs(tile, detail));
                 Ready?.Invoke(this, EventArgs.Empty);
             });
         }
@@ -104,37 +91,6 @@ public sealed class TileImageCache
         finally
         {
             _loading.Remove(tile);
-        }
-    }
-
-    /// <summary>
-    /// Смотрит, что нарисовано на тайле. Совсем маленький файл — это заливка
-    /// одним цветом, и разбирать его по пикселям незачем.
-    /// </summary>
-    private static TileDetail Measure(BitmapSource bitmap, int byteLength)
-    {
-        if (TileDetailMeter.LooksEmpty(byteLength))
-        {
-            return TileDetail.Empty;
-        }
-
-        try
-        {
-            // Считать пиксели можно только в формате BGRA по четыре байта.
-            BitmapSource source = bitmap.Format == PixelFormats.Bgra32
-                ? bitmap
-                : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
-
-            int stride = source.PixelWidth * 4;
-            byte[] pixels = new byte[stride * source.PixelHeight];
-            source.CopyPixels(pixels, stride, 0);
-
-            return TileDetailMeter.Measure(pixels, source.PixelWidth, source.PixelHeight, stride);
-        }
-        catch (Exception)
-        {
-            // Оценка подробности — вспомогательная работа: карту она не ломает.
-            return TileDetail.Unknown;
         }
     }
 

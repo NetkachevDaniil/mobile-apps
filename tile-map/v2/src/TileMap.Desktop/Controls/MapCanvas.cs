@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using TileMap.Core.Geo;
-using TileMap.Core.Tiles;
 using TileMap.Desktop.Localization;
 using TileMap.Desktop.Rendering;
 using TileMap.Desktop.Services;
@@ -78,8 +77,6 @@ public sealed class MapCanvas : FrameworkElement
             Session.OverlayTiles,
             Session.Workspace.OverlayStore);
 
-        DrawCoverage(drawingContext);
-
         FeaturePainter.Draw(
             drawingContext,
             Session.Camera,
@@ -104,54 +101,6 @@ public sealed class MapCanvas : FrameworkElement
     {
         base.OnVisualParentChanged(oldParent);
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
-    }
-
-    /// <summary>
-    /// Обводит зону, где карта реально есть. Для 2ГИС за границей России
-    /// и СНГ тайлы пустые, и линия объясняет почему.
-    /// </summary>
-    private void DrawCoverage(DrawingContext drawingContext)
-    {
-        if (Session is null)
-        {
-            return;
-        }
-
-        TileSource source = Session.Workspace.Source;
-        IReadOnlyList<CoverageZone> zones = CoverageArea.Zones(source.FamilyId);
-        if (zones.Count == 0)
-        {
-            return;
-        }
-
-        // У 2ГИС участков несколько (материк и Калининград): подпись — только у главного.
-        for (int index = 0; index < zones.Count; index++)
-        {
-            CoveragePainter.Draw(
-                drawingContext,
-                Session.Camera,
-                zones[index].Outline,
-                index == 0 ? Loc.T("coverage.boundary", source.Coverage) : string.Empty);
-        }
-
-        if (!CoverageArea.Contains(source.FamilyId, Session.Camera.Center))
-        {
-            // Здесь провайдер молчит: пустые квадраты нужно объяснить словами.
-            CoveragePainter.DrawNotice(
-                drawingContext,
-                Session.Camera,
-                Loc.T("coverage.outside", source.ProviderName));
-            return;
-        }
-
-        if (Session.IsZoomLocked)
-        {
-            // Карта здесь есть, но только обзорная: приближение остановлено.
-            CoveragePainter.DrawNotice(
-                drawingContext,
-                Session.Camera,
-                Loc.T("coverage.overviewOnly", source.ProviderName, Session.ZoomLimit));
-        }
     }
 
     /// <summary>Сообщает камере размер полотна. Повторный вызов ничего не меняет.</summary>
@@ -196,6 +145,8 @@ public sealed class MapCanvas : FrameworkElement
 
             if (dx != 0 || dy != 0)
             {
+                // Карту потащили руками: слежение за точкой «Вы здесь» больше не нужно.
+                Session.StopFollowingLocation();
                 Session.Camera.PanBy(dx, dy);
                 _lastPosition = position;
                 ViewChanged?.Invoke(this, EventArgs.Empty);
@@ -244,7 +195,7 @@ public sealed class MapCanvas : FrameworkElement
 
         Point position = e.GetPosition(this);
         double delta = e.Delta > 0 ? WheelStep : -WheelStep;
-        Session.Camera.ZoomAt(position.X, position.Y, delta);
+        Session.ZoomKeepingPlace(position.X, position.Y, delta);
 
         ViewChanged?.Invoke(this, EventArgs.Empty);
         InvalidateVisual();

@@ -6,7 +6,7 @@ namespace TileMap.Core.Tiles;
 /// </summary>
 public enum TileProjection
 {
-    /// <summary>Сферический Меркатор (EPSG:3857): OSM, Google, 2ГИС, Esri.</summary>
+    /// <summary>Сферический Меркатор (EPSG:3857): OSM, Google, Esri.</summary>
     WebMercator,
 
     /// <summary>

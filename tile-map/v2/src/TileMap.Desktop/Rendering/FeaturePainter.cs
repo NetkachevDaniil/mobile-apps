@@ -98,6 +98,34 @@ public static class FeaturePainter
             pixelsPerDip);
     }
 
+    /// <summary>
+    /// Точка «Вы здесь»: синий кружок с белым кольцом и ореолом. Её всегда
+    /// видно, даже когда обычные подписи ещё скрыты из-за мелкого масштаба.
+    /// </summary>
+    private static void DrawUserLocation(
+        DrawingContext context,
+        MapCamera camera,
+        MapMarker marker,
+        Palette palette,
+        double pixelsPerDip)
+    {
+        Point point = ToPoint(camera.ToScreen(marker.Location));
+        SolidColorBrush haloTint = Palette.Brush(Color.FromArgb(0x33, LocationBlue.R, LocationBlue.G, LocationBlue.B));
+
+        context.DrawEllipse(haloTint, null, point, 15, 15);
+        context.DrawEllipse(Palette.Brush(Colors.White), null, point, 8.5, 8.5);
+        context.DrawEllipse(Palette.Brush(LocationBlue), null, point, 5.5, 5.5);
+
+        // Координаты рядом: видно, в какую именно точку попал поиск.
+        if (camera.Zoom >= LabelZoom)
+        {
+            DrawChip(context, point, marker.Location.ToDisplayString(), palette, pixelsPerDip);
+        }
+    }
+
+    /// <summary>Цвет точки «Вы здесь»: один и тот же на светлой и тёмной карте.</summary>
+    private static readonly Color LocationBlue = Color.FromRgb(0x1E, 0x74, 0xE8);
+
     /// <summary>Метка: точка с белой окантовкой и подписью рядом.</summary>
     private static void DrawMarker(
         DrawingContext context,
@@ -107,6 +135,12 @@ public static class FeaturePainter
         Palette palette,
         double pixelsPerDip)
     {
+        if (marker.IsUserLocation)
+        {
+            DrawUserLocation(context, camera, marker, palette, pixelsPerDip);
+            return;
+        }
+
         Point point = ToPoint(camera.ToScreen(marker.Location));
         double radius = selected ? 8.5 : 6.5;
 

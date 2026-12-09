@@ -15,11 +15,11 @@ namespace TileMap.Desktop.Services;
 /// </summary>
 public sealed class MapSession : IDisposable
 {
-    private readonly TileDetailTracker _details = new();
+    /// <summary>Идентификатор метки «Вы здесь»: такая метка одна на карту.</summary>
+    public const string UserLocationId = "user-location";
+
     private int _markerCounter;
     private int _routeCounter;
-    private int _zoomLimit;
-    private bool _applyingLimit;
 
     /// <summary>Готовит сессию поверх рабочего состояния.</summary>
     public MapSession(MapWorkspace workspace)
@@ -27,8 +27,6 @@ public sealed class MapSession : IDisposable
         Workspace = workspace;
         Workspace.Document.Changed += OnDocumentChanged;
         Workspace.Camera.Changed += OnVisualChanged;
-        Tiles.DetailMeasured += OnDetailMeasured;
-        _zoomLimit = Workspace.Source.MaxZoom;
     }
 
     /// <summary>Рабочее состояние: настройки, документ, камера, кеш.</summary>
@@ -61,29 +59,17 @@ public sealed class MapSession : IDisposable
     /// <summary>Длину строящейся линии удобно показывать прямо на карте.</summary>
     public double DraftLength => GeoDistance.PolylineMeters(Draft);
 
+    /// <summary>Найденная координата пользователя; <c>null</c> — ещё не искали.</summary>
+    public GeoPoint? UserLocation { get; private set; }
+
+    /// <summary>Карта удерживает точку «Вы здесь» на месте при приближении.</summary>
+    public bool IsFollowingLocation { get; private set; }
+
     /// <summary>Карту пора перерисовать.</summary>
     public event EventHandler? VisualChanged;
 
     /// <summary>Изменилось состояние: надо обновить подписи в интерфейсе.</summary>
     public event EventHandler? StateChanged;
-
-    /// <summary>Предел приближения изменился: здесь у карты только обзор.</summary>
-    public event EventHandler? ZoomLimitChanged;
-
-    /// <summary>Замеры подробности тайлов: по ним считается предел зума.</summary>
-    public TileDetailTracker Details => _details;
-
-    /// <summary>Самый подробный уровень, который отдаёт карта.</summary>
-    public int ProviderMaxZoom => Workspace.Source.MaxZoom;
-
-    /// <summary>До какого уровня сейчас разрешено приближаться.</summary>
-    public int ZoomLimit => _zoomLimit <= 0 ? ProviderMaxZoom : _zoomLimit;
-
-    /// <summary>Предел урезан: в этом месте подробной карты нет.</summary>
-    public bool IsZoomLimited => ZoomLimit < ProviderMaxZoom;
-
-    /// <summary>Приближение уже упёрлось в предел.</summary>
-    public bool IsZoomLocked => IsZoomLimited && Camera.Zoom >= ZoomLimit - 0.001;
 
     /// <summary>Включает инструмент.</summary>
     public void SetMode(EditMode mode)
@@ -116,26 +102,27 @@ public sealed class MapSession : IDisposable
     }
 
     /// <summary>
-    /// Ставит метку «Вы здесь» в найденную точку. Если такая метка уже есть,
-    /// она переезжает — на карте не появляется десяток одинаковых булавок.
+    /// Ставит точку «Вы здесь» точно в найденную координату. Метка одна:
+    /// повторный поиск передвигает её, а не добавляет новую булавку.
     /// </summary>
-    public MapMarker PlaceHere(GeoPoint point)
+    /// <param name="point">Координата, которую вернула служба геолокации.</param>
+    /// <param name="isExact">Координата точная; иначе она известна только по IP.</param>
+    public MapMarker SetUserLocation(GeoPoint point, bool isExact)
     {
-        string name = Loc.T("status.here");
+        UserLocation = point;
+        IsFollowingLocation = true;
 
-        MapMarker? existing = Document.Features
-            .OfType<MapMarker>()
-            .FirstOrDefault(marker => marker.Name == name);
+        MapMarker here = new()
+        {
+            Id = UserLocationId,
+            Name = Loc.T(isExact ? "status.here" : "status.hereApprox"),
+            Location = point,
+            IsUserLocation = true,
+        };
 
-        MapMarker here = new() { Name = name, Location = point };
-
-        if (existing is null)
+        if (!Document.Replace(here))
         {
             Document.Add(here);
-        }
-        else
-        {
-            Document.Replace(here with { Id = existing.Id });
         }
 
         // Карточку не открываем: важнее видеть саму точку на карте.
@@ -145,6 +132,28 @@ public sealed class MapSession : IDisposable
         VisualChanged?.Invoke(this, EventArgs.Empty);
         return here;
     }
+
+    /// <summary>
+    /// Приближение колесом. Пока карта следит за точкой «Вы здесь», уровень
+    /// меняется вокруг неё, поэтому точка стоит на своей координате, а не уезжает.
+    /// </summary>
+    /// <param name="screenX">Курсор по горизонтали.</param>
+    /// <param name="screenY">Курсор по вертикали.</param>
+    /// <param name="deltaZoom">На сколько уровней приблизить.</param>
+    public void ZoomKeepingPlace(double screenX, double screenY, double deltaZoom)
+    {
+        if (IsFollowingLocation && UserLocation is { } here)
+        {
+            (double x, double y) = Camera.ToScreen(here);
+            Camera.ZoomAt(x, y, deltaZoom);
+            return;
+        }
+
+        Camera.ZoomAt(screenX, screenY, deltaZoom);
+    }
+
+    /// <summary>Карту сдвинули вручную: удерживать точку «Вы здесь» больше не нужно.</summary>
+    public void StopFollowingLocation() => IsFollowingLocation = false;
 
     /// <summary>Добавляет точку к строящейся линии.</summary>
     public void AddDraftPoint(GeoPoint point)
@@ -230,13 +239,7 @@ public sealed class MapSession : IDisposable
         Workspace.UseSource(sourceId);
         Tiles.Clear();
         OverlayTiles.Clear();
-
-        // Новая карта — новые замеры: прежние пределы к ней не относятся.
-        _details.Reset();
-        _zoomLimit = Workspace.Source.MaxZoom;
-        Camera.MaxZoom = _zoomLimit;
-        Camera.Resize(Camera.Width, Camera.Height);
-        ZoomLimitChanged?.Invoke(this, EventArgs.Empty);
+        Camera.MaxZoom = Workspace.Source.MaxZoom;
     }
 
     /// <summary>Применяет настройки кеша к хранилищу.</summary>
@@ -258,7 +261,6 @@ public sealed class MapSession : IDisposable
     {
         Workspace.Document.Changed -= OnDocumentChanged;
         Workspace.Camera.Changed -= OnVisualChanged;
-        Tiles.DetailMeasured -= OnDetailMeasured;
     }
 
     private static string ToHex(System.Windows.Media.Color color) =>
@@ -270,63 +272,6 @@ public sealed class MapSession : IDisposable
         VisualChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void OnVisualChanged(object? sender, EventArgs e)
-    {
-        if (!_applyingLimit)
-        {
-            // Карта сдвинулась: в новом месте предел может быть другим.
-            ApplyZoomLimit();
-        }
-
+    private void OnVisualChanged(object? sender, EventArgs e) =>
         VisualChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    /// <summary>Пришёл замер тайла: обновляем предел приближения.</summary>
-    private void OnDetailMeasured(object? sender, TileDetailEventArgs e)
-    {
-        if (!CoverageArea.HasZones(Workspace.Source.FamilyId))
-        {
-            // У карты мировое покрытие: ограничивать нечего.
-            return;
-        }
-
-        _details.Observe(e.Tile, e.Detail);
-        ApplyZoomLimit();
-    }
-
-    /// <summary>
-    /// Опускает предел приближения, если в текущем месте подробной карты нет.
-    /// Вместо пустых квадратов карта остаётся на последнем живом уровне.
-    /// </summary>
-    private void ApplyZoomLimit()
-    {
-        if (_applyingLimit)
-        {
-            return;
-        }
-
-        int provider = ProviderMaxZoom;
-        int limit = Math.Min(provider, _details.MaxZoomFor(Camera.Center) ?? provider);
-        if (limit == _zoomLimit && Camera.Zoom <= limit)
-        {
-            return;
-        }
-
-        _applyingLimit = true;
-        try
-        {
-            _zoomLimit = limit;
-            Camera.MaxZoom = limit;
-            if (Camera.Zoom > limit)
-            {
-                Camera.SetView(Camera.Center, limit);
-            }
-        }
-        finally
-        {
-            _applyingLimit = false;
-        }
-
-        ZoomLimitChanged?.Invoke(this, EventArgs.Empty);
-    }
 }
