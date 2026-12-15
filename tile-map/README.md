@@ -5,17 +5,13 @@
 OpenStreetMap, OpenTopoMap, 2ГИС, Яндекс, Google и Esri, локальный кеш,
 предзагрузка областей, метки, линии и фото с GPS.
 
-Вся картография вынесена в отдельную библиотеку без интерфейса, поэтому
-её использует и окно, и консоль.
+Вся картография вынесена в отдельную библиотеку без интерфейса.
 
 ## Быстрый старт
 
 ```powershell
 # окно
 dotnet run --project v2/src/TileMap.Desktop/TileMap.Desktop.csproj
-
-# консоль
-dotnet run --project v2/src/TileMap.Cli/TileMap.Cli.csproj -- --help
 
 # тесты
 dotnet test v2/tests/TileMap.Tests/TileMap.Tests.csproj
@@ -25,7 +21,7 @@ dotnet test v2/tests/TileMap.Tests/TileMap.Tests.csproj
 
 ```powershell
 dotnet build TileMap.slnx
-dotnet test TileMap.slnx     # 104 теста
+dotnet test TileMap.slnx
 ```
 
 Подробно про запуск, данные и сценарий показа — в
@@ -38,8 +34,7 @@ v2/
   src/TileMap.Core/      Библиотека без интерфейса: геометрия, камера, тайлы,
                          кеш, документ карты
   src/TileMap.Desktop/   Окно на WPF: карта, панели, темы, значки
-  src/TileMap.Cli/       Консоль: sources, tile, prefetch, state, selftest
-  tests/TileMap.Tests/   104 теста xUnit
+  tests/TileMap.Tests/   Тесты xUnit
 docs/
   v2-ОПИСАНИЕ.md         Что это и как устроено
   v2run.md               Запуск и сценарий показа
@@ -73,17 +68,6 @@ tools/
 - **Два языка** и **две темы**: переключаются без перезапуска.
 - **Горячие клавиши**: `F1`, `M`, `L`, `P`, `+`/`−`, стрелки, `Enter`, `Delete`,
   `Ctrl+S`, `Ctrl+O`, `Esc`.
-- **Командная строка**: те же операции без интерфейса, плюс самопроверка.
-
-## Команды CLI
-
-```powershell
-dotnet run --project v2/src/TileMap.Cli -- --help
-dotnet run --project v2/src/TileMap.Cli -- sources
-dotnet run --project v2/src/TileMap.Cli -- tile 55.7539 37.6208 12 --save
-dotnet run --project v2/src/TileMap.Cli -- prefetch 55.74 37.59 55.77 37.66 10 13
-dotnet run --project v2/src/TileMap.Cli -- selftest
-```
 
 ## Где хранятся данные
 
@@ -93,4 +77,4 @@ dotnet run --project v2/src/TileMap.Cli -- selftest
 - `cache\` — тайлы: `<подложка>\<уровень>\<x>\<y>.png`;
 - `maps\` — сохранённые карты `.tilemap.json`.
 
-Точный путь печатает `tilemap --help`; он же виден в настройках окна.
+Точный путь виден в настройках окна.

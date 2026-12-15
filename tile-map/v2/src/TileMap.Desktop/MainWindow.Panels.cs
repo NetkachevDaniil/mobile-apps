@@ -288,23 +288,6 @@ public partial class MainWindow
         {
             HelpContent.Children.Add(HelpRow(keys, what));
         }
-
-        HelpContent.Children.Add(Header(Loc.T("help.console")));
-
-        foreach (string command in new[]
-        {
-            "tilemap --help",
-            "tilemap sources",
-            "tilemap tile 55.7539 37.6208 12 --save",
-            "tilemap prefetch 55.74 37.59 55.77 37.66 10 13",
-            "tilemap selftest",
-        })
-        {
-            TextBlock line = Label(command, "Muted");
-            line.FontFamily = new FontFamily("Consolas");
-            line.Margin = new Thickness(0, 2, 0, 2);
-            HelpContent.Children.Add(line);
-        }
     }
 
     private UIElement HelpRow(string keys, string what)

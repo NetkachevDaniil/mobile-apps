@@ -23,18 +23,6 @@ dotnet run --project v2/src/TileMap.Desktop/TileMap.Desktop.csproj
 v2\src\TileMap.Desktop\bin\Debug\net11.0-windows10.0.19041.0\TileMap.exe
 ```
 
-## Консоль
-
-```powershell
-dotnet run --project v2/src/TileMap.Cli/TileMap.Cli.csproj -- --help
-```
-
-После сборки удобнее звать сам файл:
-
-```powershell
-v2\src\TileMap.Cli\bin\Debug\net11.0\tilemap.exe selftest
-```
-
 ## Тесты
 
 ```powershell
@@ -74,8 +62,6 @@ dotnet test v2/tests/TileMap.Tests/TileMap.Tests.csproj
     обратно: центр, зум, подложка и все объекты восстанавливаются.
 11. **Фото с GPS.** Настройки → «Добавить фото с GPS»; координаты берутся из
     EXIF, фото появляется на карте.
-12. **Консоль.** `tilemap sources`, `tilemap tile 55.7539 37.6208 12`,
-    `tilemap prefetch ...`, `tilemap selftest` — тот же движок без интерфейса.
 
 ## Где лежат данные
 
@@ -87,7 +73,7 @@ cache\          тайлы: <подложка>\<уровень>\<x>\<y>.png
 maps\           сохранённые карты .tilemap.json
 ```
 
-Путь всегда можно уточнить: `tilemap state` или настройки окна.
+Путь всегда можно уточнить в настройках окна.
 
 ## Ключи доступа
 

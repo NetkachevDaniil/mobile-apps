@@ -121,7 +121,6 @@ public static class Loc
         ["dialog.filter"] = ["Карта TileMap (*.tilemap.json)|*.tilemap.json|Все файлы (*.*)|*.*", "TileMap map (*.tilemap.json)|*.tilemap.json|All files (*.*)|*.*"],
         ["help.title"] = ["Справка", "Help"],
         ["help.shortcuts"] = ["Горячие клавиши", "Keyboard shortcuts"],
-        ["help.console"] = ["Командная строка", "Command line"],
         ["help.close"] = ["Закрыть (Esc)", "Close (Esc)"],
     };
 
