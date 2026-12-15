@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SpaceTree.Cli</RootNamespace>
+    <AssemblyName>spacetree</AssemblyName>
+    <Description>Консольный интерфейс SpaceTree.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SpaceTree.Core\SpaceTree.Core.csproj" />
+  </ItemGroup>
+</Project>

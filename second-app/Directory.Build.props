@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <!-- На машине может быть установлен более новый runtime, чем целевой. -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+</Project>

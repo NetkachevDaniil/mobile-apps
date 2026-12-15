@@ -1,0 +1,18 @@
+# .NET — локальные артефакты сборки
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Тестовые и временные файлы
+TestResults/
+*.spacetree.json
+*.log
+
+# Python / Jupyter
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+tmp-search*.ps1
+tmp-*.py

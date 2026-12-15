@@ -1,0 +1,16 @@
+# Сборка .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Тестовые и временные файлы
+TestResults/
+*.spacetree.json
+*.log
+
+# Python / Jupyter
+.venv/
+__pycache__/
+.ipynb_checkpoints/

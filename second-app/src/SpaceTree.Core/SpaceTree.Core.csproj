@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SpaceTree.Core</RootNamespace>
+    <AssemblyName>SpaceTree.Core</AssemblyName>
+    <Description>Платформонезависимое ядро SpaceTree: сканирование, дерево, группировка, настройки, состояние.</Description>
+  </PropertyGroup>
+</Project>
