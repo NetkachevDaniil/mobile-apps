@@ -19,6 +19,8 @@ public sealed class ScanSummary
 
     public long TotalBytes { get; init; }
 
+    public long ErrorCount { get; init; }
+
     public bool WasCancelled { get; init; }
 
     public IReadOnlyList<ScanError> Errors { get; init; } = [];

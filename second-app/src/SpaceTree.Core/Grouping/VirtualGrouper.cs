@@ -14,7 +14,7 @@ public static class VirtualGrouper
     public static IReadOnlyList<VirtualGroupNode> Group(
         DirectoryNode directory,
         GroupingMode mode,
-        DateTime? now = null)
+        DateTime? now = null, bool recursive = false)
     {
         ArgumentNullException.ThrowIfNull(directory);
 
@@ -24,15 +24,34 @@ public static class VirtualGrouper
         }
 
         var current = now ?? DateTime.Now;
-        var members = directory.Children.ToArray();
-
-        return mode switch
+        var members = recursive
+            ? Indexing.FileIndex.Walk(directory).OfType<FileNode>().Cast<FileSystemNode>().ToArray()
+            : directory.Children.ToArray();
+        IReadOnlyList<VirtualGroupNode> groups = mode switch
         {
             GroupingMode.ByDate => GroupByDate(members, current),
             GroupingMode.ByType => GroupByType(members),
             GroupingMode.BySize => GroupBySize(members),
+            GroupingMode.ByExtension => GroupByExtension(members),
             _ => []
         };
+        foreach (var group in groups)
+            group.FullPath = $"virtual://{Uri.EscapeDataString(directory.FullPath)}/{mode}/{recursive}/{Uri.EscapeDataString(group.Key)}";
+        return groups;
+    }
+
+    private static IReadOnlyList<VirtualGroupNode> GroupByExtension(IEnumerable<FileSystemNode> members)
+    {
+        return members.GroupBy(n => n is FileNode file
+                ? (string.IsNullOrEmpty(file.Extension) ? "Без расширения" : "." + file.Extension)
+                : "Папки", StringComparer.OrdinalIgnoreCase)
+            .Select(bucket =>
+            {
+                var group = new VirtualGroupNode(bucket.Key, bucket.Key, GroupingMode.ByExtension, "");
+                foreach (var node in bucket) group.AddMember(node);
+                group.Complete();
+                return group;
+            }).ToArray();
     }
 
     private static IReadOnlyList<VirtualGroupNode> GroupByDate(
@@ -43,10 +62,11 @@ public static class VirtualGrouper
         {
             ("today", "Сегодня", "☀"),
             ("yesterday", "Вчера", "☾"),
-            ("week", "На этой неделе", "📅"),
-            ("month", "В этом месяце", "🗓"),
-            ("year", "В этом году", "📆"),
-            ("earlier", "Ранее", "🗄")
+            ("week", "За последние 7 дней", "📅"),
+            ("month", "За последний месяц", "🗓"),
+            ("year", "За последний год", "📆"),
+            ("earlier", "Ранее", "🗄"),
+            ("unknown", "Без даты", "")
         };
 
         var buckets = members
@@ -83,6 +103,7 @@ public static class VirtualGrouper
 
     private static string GetDateBucket(DateTime value, DateTime now)
     {
+        if (value == DateTime.MinValue) return "unknown";
         var date = value.Date;
 
         if (date == now.Date)
@@ -142,6 +163,7 @@ public static class VirtualGrouper
         };
 
         var groups = new List<VirtualGroupNode>();
+        var sorted = NodeSorter.Sort(members, NodeSortMode.SizeDescending);
 
         foreach (var category in order)
         {
@@ -152,7 +174,7 @@ public static class VirtualGrouper
                 icons.GetValueOrDefault(category, "📦"),
                 "Виртуальная группа по типу файлов");
 
-            foreach (var member in NodeSorter.Sort(members, NodeSortMode.SizeDescending))
+            foreach (var member in sorted)
             {
                 var memberCategory = member is FileNode file
                     ? FileTypeClassifier.GetCategory(file.Extension)
@@ -181,7 +203,7 @@ public static class VirtualGrouper
 
         var definitions = new (string Key, string Title, string Icon, Func<long, bool> Match)[]
         {
-            ("huge", "Очень крупные (> 1 ГБ)", "🔴", size => size >= gb),
+            ("huge", "Очень крупные (≥ 1 ГБ)", "🔴", size => size >= gb),
             ("large", "Крупные (100 МБ – 1 ГБ)", "🟠", size => size >= 100 * mb && size < gb),
             ("medium", "Средние (10 – 100 МБ)", "🟡", size => size >= 10 * mb && size < 100 * mb),
             ("small", "Малые (1 – 10 МБ)", "🟢", size => size >= mb && size < 10 * mb),
@@ -189,6 +211,7 @@ public static class VirtualGrouper
         };
 
         var groups = new List<VirtualGroupNode>();
+        var sorted = NodeSorter.Sort(members, NodeSortMode.SizeDescending);
 
         foreach (var definition in definitions)
         {
@@ -199,7 +222,7 @@ public static class VirtualGrouper
                 definition.Icon,
                 "Виртуальная группа по размеру");
 
-            foreach (var member in NodeSorter.Sort(members, NodeSortMode.SizeDescending))
+            foreach (var member in sorted)
             {
                 if (definition.Match(member.Size))
                 {

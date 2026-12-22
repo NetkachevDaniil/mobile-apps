@@ -1,0 +1,69 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using SpaceTree.Core.Models;
+using SpaceTree.Core.Indexing;
+using SpaceTree.Core.Navigation;
+using SpaceTree.Core.Sorting;
+using SpaceTree.Core.Grouping;
+
+const int folders = 1600, fileCount = 264620;
+var before = GC.GetTotalMemory(true);
+var stopwatch = Stopwatch.StartNew();
+var index = MakeIndex();
+var elapsed = stopwatch.ElapsedMilliseconds;
+var after = GC.GetTotalMemory(true);
+var sum = 0L;
+var count = 0;
+foreach (var n in index.Nodes)
+{
+    if (!ReferenceEquals(n, index.Find(n.FullPath))) throw new Exception(n.FullPath);
+    sum += n.Size;
+    count++;
+}
+Console.WriteLine($"Objects={index.Count}; walked={count}; retained-bytes={after - before}; retained-MiB={(after-before)/1048576d:F2}; construction-ms={elapsed}; sum={sum}");
+foreach (var query in new[] { "resource-000045", "Project-00500" })
+{
+    int SearchCount() =>
+#if NEWCORE
+        IndexProjectionService.Search(index, index.Root, NodeSortMode.SizeDescending, query).Count;
+#else
+        IndexProjectionService.Build(index, new(index.Root.FullPath), NodeSortMode.SizeDescending, GroupingMode.None,
+            GroupingScope.Local, new HashSet<string>(), query).Rows.Count;
+#endif
+    SearchCount();
+    var times = new double[7];
+    int matches = 0;
+    for (var i = 0; i < times.Length; i++)
+    {
+        stopwatch.Restart();
+        matches = SearchCount();
+        times[i] = stopwatch.Elapsed.TotalMilliseconds;
+    }
+    Array.Sort(times);
+    Console.WriteLine($"Query={query}; matches={matches}; median-ms={times[3]:F2}");
+}
+GC.KeepAlive(index);
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+static FileIndex MakeIndex()
+{
+    var rootPath = Path.GetFullPath("/sample/SpaceTree/benchmark/installation/library/downloads");
+    var root = new DirectoryNode("downloads", rootPath, 0, DateTime.UnixEpoch);
+    var dirs = new List<FileSystemNode>(folders);
+    for (var d = 0; d < folders; d++)
+    {
+        var path = Path.Combine(rootPath, $"Project-{d:D5}-localized-content-component");
+        var dir = new DirectoryNode(Path.GetFileName(path), path, 0, DateTime.UnixEpoch);
+        var count = fileCount / folders + (d < fileCount % folders ? 1 : 0);
+        var files = new List<FileSystemNode>(count);
+        for (var n = 0; n < count; n++)
+        {
+            var name = $"resource-{n:D6}-manifest-content.bin";
+            files.Add(new FileNode(name, Path.Combine(path, name), n * 100L + 1, DateTime.UnixEpoch));
+        }
+        dir.LoadChildren(files, files.Sum(n => n.Size), DateTime.UnixEpoch);
+        dirs.Add(dir);
+    }
+    root.LoadChildren(dirs, dirs.Sum(n => n.Size), DateTime.UnixEpoch);
+    return new FileIndex(root, DateTime.UnixEpoch);
+}

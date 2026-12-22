@@ -1,1436 +1,676 @@
-using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using Microsoft.Win32;
 using SpaceTree.Core.Analysis;
+using SpaceTree.Core.Caching;
 using SpaceTree.Core.Formatting;
 using SpaceTree.Core.Grouping;
+using SpaceTree.Core.Indexing;
 using SpaceTree.Core.Management;
 using SpaceTree.Core.Models;
+using SpaceTree.Core.Navigation;
 using SpaceTree.Core.Scanning;
 using SpaceTree.Core.Settings;
 using SpaceTree.Core.Sorting;
-using SpaceTree.Core.State;
+using SpaceTree.Core.Visualization;
+using SpaceTree.Desktop.Services;
+using System.Windows.Media;
 
 namespace SpaceTree.Desktop.ViewModels;
 
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
-    private readonly ISettingsService _settingsService;
-    private readonly JsonStateStore _stateStore = new();
-    private readonly DiskScanner _scanner = new();
-    private readonly FileDeletionService _deletionService = new();
-    private readonly HashSet<string> _expandedPaths = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Stack<NavigationEntry> _history = new();
+    private readonly JsonSettingsService _settingsService = new();
+    private readonly IndexCache _cache = new();
+    private CancellationTokenSource? _operation;
+    private IndexChangeTracker? _tracker;
+    private readonly HashSet<string> _expanded = new(FileIndex.PathComparer);
+    private IndexNavigation? _navigation;
+    private readonly AnalysisSelection _selection = new();
+    private FileIndex? _index;
+    private ScanOptions? _activeOptions;
+    private bool _busy;
+    private bool _showStop;
+    private string _status = "";
+    private bool _filtering;
+    private string _appliedFilter = "";
+    private long _filterVersion;
+    private CancellationTokenSource? _filterOperation;
+    private Task _filterTask = Task.CompletedTask;
+    private string _filter = "";
+    private bool _hasChanges;
+    private IReadOnlyList<RowView> _rows = [];
+    private IReadOnlyList<SpaceSlice> _pie = [];
+    private IReadOnlyList<SpaceSlice> _map = [];
+    private IReadOnlyList<FileSystemNode>? _chartSource;
+    private long _chartRevision = -1;
+    private bool _pieReady, _mapReady;
+    public int ChartTab { get; set; }
+    private IReadOnlyList<AnalysisRow> _analysis = [];
+    private FileSystemNode? _root;
+    private FileSystemNode? _selected;
+    private IReadOnlyList<Breadcrumb> _breadcrumbs = [];
 
-    private CancellationTokenSource? _operationCts;
-    private FileSystemNode? _rootModel;
-    private FileSystemNode? _displayRoot;
-    private FileSystemNode? _displayRootOwner;
-    private ScanSummary? _lastSummary;
-    private string? _selectedPath;
-    private bool _initialized;
-    private bool _isBusy;
-    private string _statusText = "Готов к работе";
-    private string _statsText = "Выберите диск или папку и нажмите «Анализировать»";
-    private string _scanPath = string.Empty;
-    private string _filterText = string.Empty;
-    private DriveDescriptor? _selectedDrive;
-    private NodeViewModel? _selectedNode;
-    private NamedValue<NodeSortMode>? _selectedSortOption;
-    private NamedValue<GroupingMode>? _selectedGroupingOption;
-    private NamedValue<int>? _selectedDepthOption;
-
-    public MainViewModel(ISettingsService? settingsService = null)
-    {
-        _settingsService = settingsService ?? new JsonSettingsService();
-
-        SortOptions =
-        [
-            new NamedValue<NodeSortMode>(NodeSortMode.SizeDescending, "Размер ↓"),
-            new NamedValue<NodeSortMode>(NodeSortMode.SizeAscending, "Размер ↑"),
-            new NamedValue<NodeSortMode>(NodeSortMode.NameAscending, "Имя А–Я"),
-            new NamedValue<NodeSortMode>(NodeSortMode.NameDescending, "Имя Я–А"),
-            new NamedValue<NodeSortMode>(NodeSortMode.DateNewest, "Дата: новые"),
-            new NamedValue<NodeSortMode>(NodeSortMode.DateOldest, "Дата: старые"),
-            new NamedValue<NodeSortMode>(NodeSortMode.Type, "Тип")
-        ];
-
-        GroupingOptions =
-        [
-            new NamedValue<GroupingMode>(GroupingMode.None, "Без группировки"),
-            new NamedValue<GroupingMode>(GroupingMode.ByDate, "По дате"),
-            new NamedValue<GroupingMode>(GroupingMode.ByType, "По типу"),
-            new NamedValue<GroupingMode>(GroupingMode.BySize, "По размеру")
-        ];
-
-        DepthOptions =
-        [
-            new NamedValue<int>(1, "Быстро (1 уровень)"),
-            new NamedValue<int>(2, "Обычно (2 уровня)"),
-            new NamedValue<int>(4, "Глубже (4 уровня)"),
-            new NamedValue<int>(8, "Подробно (8 уровней)"),
-            new NamedValue<int>(32, "Полное дерево (32 уровня)")
-        ];
-
-        ScanCommand = new AsyncRelayCommand(ScanCurrentAsync, () => !IsBusy && !string.IsNullOrWhiteSpace(ScanPath));
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !IsBusy && (_rootModel is not null || !string.IsNullOrWhiteSpace(ScanPath)));
-        BrowseCommand = new RelayCommand(BrowseForFolder, () => !IsBusy);
-        CancelCommand = new RelayCommand(CancelOperation, () => IsBusy);
-        SaveStateCommand = new RelayCommand(SaveState, () => _rootModel is not null && !IsBusy);
-        LoadStateCommand = new RelayCommand(LoadState, () => !IsBusy);
-        SettingsCommand = new RelayCommand(OpenSettings, () => !IsBusy);
-        DeleteSelectedCommand = new RelayCommand(DeleteSelected, () => SelectedNode is { IsDeletable: true } && !IsBusy);
-        OpenInExplorerCommand = new RelayCommand(OpenSelectedInExplorer, () => SelectedNode is { IsPlaceholder: false });
-        ShowErrorsCommand = new RelayCommand(ShowErrors, () => _lastSummary is { Errors.Count: > 0 });
-        ClearFilterCommand = new RelayCommand(() => FilterText = string.Empty, () => !string.IsNullOrEmpty(FilterText));
-        ScanSelectedCommand = new AsyncRelayCommand(OpenSelectedFolderAsync, () => SelectedNode is { IsDirectory: true, IsPlaceholder: false } && !IsBusy);
-        FocusFilterCommand = new RelayCommand(() => FocusFilterRequested?.Invoke(this, EventArgs.Empty));
-        GoUpCommand = new RelayCommand(GoUp, () => _history.Count > 0);
-        GoHomeCommand = new RelayCommand(GoHome, () => _rootModel is not null && !ReferenceEquals(_displayRoot, _rootModel));
-        NavigateToBreadcrumbCommand = new RelayCommand<BreadcrumbItem>(NavigateToBreadcrumb);
-        OpenSelectedCommand = new RelayCommand(OpenSelected, () => SelectedNode is { IsDirectory: true, IsPlaceholder: false });
-
-        _commands =
-        [
-            ScanCommand, RefreshCommand, BrowseCommand, CancelCommand, SaveStateCommand, LoadStateCommand,
-            SettingsCommand, DeleteSelectedCommand, OpenInExplorerCommand, ShowErrorsCommand,
-            ClearFilterCommand, ScanSelectedCommand, FocusFilterCommand, GoUpCommand, GoHomeCommand,
-            NavigateToBreadcrumbCommand, OpenSelectedCommand
-        ];
-    }
-
-    public AppSettings Settings { get; private set; } = new();
-
-    public ObservableCollection<DriveDescriptor> Drives { get; } = [];
-
-    public ObservableCollection<NodeViewModel> RootNodes { get; } = [];
-
-    public ObservableCollection<RecentFileViewModel> RecentFiles { get; } = [];
-
-    public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; } = [];
-
-    public IReadOnlyList<NamedValue<NodeSortMode>> SortOptions { get; }
-
-    public IReadOnlyList<NamedValue<GroupingMode>> GroupingOptions { get; }
-
-    public IReadOnlyList<NamedValue<int>> DepthOptions { get; }
-
-    public AsyncRelayCommand ScanCommand { get; }
-
-    public AsyncRelayCommand RefreshCommand { get; }
-
-    public RelayCommand BrowseCommand { get; }
-
-    public RelayCommand CancelCommand { get; }
-
-    public RelayCommand SaveStateCommand { get; }
-
-    public RelayCommand LoadStateCommand { get; }
-
-    public RelayCommand SettingsCommand { get; }
-
-    public RelayCommand DeleteSelectedCommand { get; }
-
-    public RelayCommand OpenInExplorerCommand { get; }
-
-    public RelayCommand ShowErrorsCommand { get; }
-
-    public RelayCommand ClearFilterCommand { get; }
-
-    public AsyncRelayCommand ScanSelectedCommand { get; }
-
-    public RelayCommand FocusFilterCommand { get; }
-
-    public RelayCommand GoUpCommand { get; }
-
-    public RelayCommand GoHomeCommand { get; }
-
-    public RelayCommand<BreadcrumbItem> NavigateToBreadcrumbCommand { get; }
-
-    public RelayCommand OpenSelectedCommand { get; }
-
-    private readonly IReadOnlyList<IRaiseCanExecuteChanged> _commands;
-
-    public Func<AppSettings, AppSettings?>? SettingsEditor { get; set; }
-
-    public event EventHandler? FocusFilterRequested;
-
-    public event EventHandler? TreeChanged;
-
-    public event EventHandler<AppSettings>? SettingsApplied;
-
-    public DriveDescriptor? SelectedDrive
-    {
-        get => _selectedDrive;
-        set
-        {
-            if (SetProperty(ref _selectedDrive, value) && value is not null)
-            {
-                ScanPath = value.RootPath;
-            }
-        }
-    }
-
-    public string ScanPath
-    {
-        get => _scanPath;
-        set
-        {
-            if (SetProperty(ref _scanPath, value))
-            {
-                ScanCommand.RaiseCanExecuteChanged();
-            }
-        }
-    }
-
-    public string FilterText
-    {
-        get => _filterText;
-        set
-        {
-            if (SetProperty(ref _filterText, value))
-            {
-                ClearFilterCommand.RaiseCanExecuteChanged();
-                if (_initialized)
-                {
-                    RebuildTree();
-                }
-            }
-        }
-    }
-
-    public NodeSortMode SortMode => SelectedSortOption?.Value ?? Settings.SortMode;
-
-    public GroupingMode GroupingMode => SelectedGroupingOption?.Value ?? Settings.GroupingMode;
-
-    public NamedValue<NodeSortMode>? SelectedSortOption
-    {
-        get => _selectedSortOption;
-        set
-        {
-            if (!SetProperty(ref _selectedSortOption, value) || value is null)
-            {
-                return;
-            }
-
-            Settings.SortMode = value.Value;
-            SaveSettingsSafe();
-
-            if (_initialized)
-            {
-                RebuildTree();
-            }
-        }
-    }
-
-    public NamedValue<GroupingMode>? SelectedGroupingOption
-    {
-        get => _selectedGroupingOption;
-        set
-        {
-            if (!SetProperty(ref _selectedGroupingOption, value) || value is null)
-            {
-                return;
-            }
-
-            Settings.GroupingMode = value.Value;
-            SaveSettingsSafe();
-
-            if (_initialized)
-            {
-                RebuildTree();
-            }
-        }
-    }
-
-    public NamedValue<int>? SelectedDepthOption
-    {
-        get => _selectedDepthOption;
-        set
-        {
-            if (!SetProperty(ref _selectedDepthOption, value) || value is null)
-            {
-                return;
-            }
-
-            Settings.ScanDepth = value.Value;
-            SaveSettingsSafe();
-        }
-    }
-
-    public NodeViewModel? SelectedNode
-    {
-        get => _selectedNode;
-        set
-        {
-            if (SetProperty(ref _selectedNode, value))
-            {
-                _selectedPath = value?.FullPath;
-                OnPropertyChanged(nameof(HasSelection));
-                RaiseCommandStates();
-                TreeChanged?.Invoke(this, EventArgs.Empty);
-            }
-        }
-    }
-
-    public bool HasSelection => SelectedNode is not null;
-
-    public bool CanGoUp => _history.Count > 0;
-
-    public string CurrentRootTitle => _displayRoot?.Name ?? "Дерево";
-
-    public string CurrentRootPath => _displayRoot switch
-    {
-        VirtualGroupNode when _displayRootOwner is not null => $"{_displayRootOwner.FullPath} · {CurrentRootTitle}",
-        not null => _displayRoot.FullPath,
-        _ => "Корень не выбран"
-    };
-
-    public bool IsBusy
-    {
-        get => _isBusy;
-        private set
-        {
-            if (SetProperty(ref _isBusy, value))
-            {
-                RaiseCommandStates();
-            }
-        }
-    }
-
-    public string StatusText
-    {
-        get => _statusText;
-        private set => SetProperty(ref _statusText, value);
-    }
-
-    public string StatsText
-    {
-        get => _statsText;
-        private set => SetProperty(ref _statsText, value);
-    }
-
-    public bool HasRecentFiles => RecentFiles.Count > 0;
-
-    public bool HasTree => RootNodes.Count > 0;
-
-    public bool HasErrors => _lastSummary is { Errors.Count: > 0 };
-
-    public void Initialize()
+    public AppSettings Settings { get; private set; }
+    public IReadOnlyList<DriveDescriptor> Drives { get; }
+    public IReadOnlyList<NamedValue<NodeSortMode>> SortOptions { get; } =
+    [
+        new(NodeSortMode.SizeDescending, "Размер ↓"), new(NodeSortMode.SizeAscending, "Размер ↑"),
+        new(NodeSortMode.NameAscending, "Имя А–Я"), new(NodeSortMode.NameDescending, "Имя Я–А"),
+        new(NodeSortMode.DateNewest, "Дата ↓"), new(NodeSortMode.DateOldest, "Дата ↑"),
+        new(NodeSortMode.Type, "Тип")
+    ];
+    public IReadOnlyList<NamedValue<GroupingMode>> GroupOptions { get; } =
+        Enum.GetValues<GroupingMode>().Select(v => new NamedValue<GroupingMode>(v, v.ToRussian())).ToArray();
+    public IReadOnlyList<NamedValue<AnalysisMode>> AnalysisOptions { get; } =
+    [
+        new(AnalysisMode.LargestFiles, "Крупнейшие файлы"), new(AnalysisMode.LargestFolders, "Крупнейшие папки"),
+        new(AnalysisMode.RecentlyCreated, "Недавно созданные"), new(AnalysisMode.RecentlyModified, "Недавно изменённые"),
+        new(AnalysisMode.OldLargeFiles, "Давно не изменялись")
+    ];
+    public MainViewModel()
     {
         Settings = _settingsService.Load();
-        Settings.Normalize();
-
-        Drives.Clear();
-        foreach (var drive in DiskInfoProvider.GetDrives())
-        {
-            Drives.Add(drive);
-        }
-
-        var lastPath = Settings.LastScanPath;
-        _selectedDrive = Drives.FirstOrDefault(drive =>
-                            !string.IsNullOrWhiteSpace(lastPath) &&
-                            lastPath.StartsWith(drive.RootPath, StringComparison.OrdinalIgnoreCase))
-                        ?? Drives.FirstOrDefault(drive => drive.DriveType == DriveType.Fixed)
-                        ?? Drives.FirstOrDefault();
-
-        if (!string.IsNullOrWhiteSpace(lastPath) && (Directory.Exists(lastPath) || File.Exists(lastPath)))
-        {
-            _scanPath = lastPath;
-        }
-        else
-        {
-            _scanPath = _selectedDrive?.RootPath ?? Environment.CurrentDirectory;
-        }
-
-        _selectedSortOption = SortOptions.First(option => option.Value == Settings.SortMode);
-        _selectedGroupingOption = GroupingOptions.First(option => option.Value == Settings.GroupingMode);
-        _selectedDepthOption = DepthOptions.FirstOrDefault(option => option.Value == Settings.ScanDepth)
-                               ?? DepthOptions.First(option => option.Value == 2);
-
-        _initialized = true;
-
-        OnPropertyChanged(nameof(SelectedDrive));
-        OnPropertyChanged(nameof(ScanPath));
-        OnPropertyChanged(nameof(SelectedSortOption));
-        OnPropertyChanged(nameof(SelectedGroupingOption));
-        OnPropertyChanged(nameof(SelectedDepthOption));
-        OnPropertyChanged(nameof(RecentFiles));
-        RaiseCommandStates();
+        Drives = DiskInfoProvider.GetDrives();
+        Sort = Settings.SortMode;
+        Grouping = Settings.GroupingMode;
+        Recursive = Settings.RecursiveGrouping;
     }
-
-    public async Task<bool> ScanAsync(string path, int depth, string? selectPath = null)
+    public bool IsBusy { get => _busy; private set { if (SetProperty(ref _busy, value)) { OnPropertyChanged(nameof(IsIdle)); NotifySession(); } } }
+    public bool IsIdle => !IsBusy;
+    public bool IsFiltering { get => _filtering; private set { if (SetProperty(ref _filtering, value)) NotifySession(); } }
+    public bool IsWorking => IsBusy || IsFiltering;
+    public bool CanChooseTarget => !IsWorking;
+    public bool CanSearch => IsIdle && HasData;
+    public bool HasAppliedFilter => !string.IsNullOrWhiteSpace(_appliedFilter);
+    public string WorkStatus => IsFiltering ? "Поиск…" : Status;
+    // Наличие индекса и доступность его результатов — разные состояния.
+    public bool HasData => _index is not null && _selection.ResultsVisible;
+    public bool CanUseResults => !IsWorking && HasData;
+    public bool CanAnalyze => CanChooseTarget && _selection.CanAnalyze;
+    public bool CanStop => IsBusy && _showStop;
+    public bool CanReturnToResults => CanChooseTarget && _index is not null && _selection.CanReturnToResults;
+    public bool CanEdit => CanUseResults && _index is { IsStale: false };
+    public bool HasChanges { get => _hasChanges; private set { if (SetProperty(ref _hasChanges, value)) OnPropertyChanged(nameof(ShowChanges)); } }
+    public bool ShowChanges => HasData && HasChanges;
+    public string EmptyTitle => IsBusy ? (_selection.IsAnalyzing ? "Выполняется анализ…" : "Подготовка результатов…") :
+        _selection.HasTarget ? "Нажмите «Анализ»" : "Выберите том или папку";
+    public string Status { get => _status; private set { if (SetProperty(ref _status, value)) OnPropertyChanged(nameof(WorkStatus)); } }
+    public string ScanPath
     {
-        if (string.IsNullOrWhiteSpace(path))
+        get => _selection.Address;
+        set { if (!string.Equals(value, _selection.Address, StringComparison.Ordinal)) ChooseTarget(value); }
+    }
+    public string AddressBarPath
+    {
+        get
         {
-            return false;
+            if (!HasData)
+                return ScanPath;
+
+            return CurrentRoot is { IsVirtual: false } root
+                ? root.FullPath
+                : _selection.ResultAddress ?? ScanPath;
         }
-
-        _operationCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _operationCts = cts;
-
-        IsBusy = true;
-        StatusText = "Сканирование…";
-        StatsText = "Подсчёт размеров…";
-
-        try
+        set
         {
-            var options = BuildScanOptions(depth, path);
-            var progress = new Progress<ScanProgress>(value =>
-            {
-                StatusText = $"Сканирование: {value.FilesScanned:N0} файлов, {value.DirectoriesScanned:N0} папок";
-                StatsText = $"{value.BytesText} · {Shorten(value.CurrentPath, 90)}";
-            });
-
-            var summary = await _scanner.ScanAsync(path, options, progress, cts.Token);
-
-            if (cts.IsCancellationRequested)
-            {
-                return false;
-            }
-
-            _lastSummary = summary;
-            _rootModel = summary.Root;
-            _displayRoot = summary.Root;
-            _displayRootOwner = null;
-            _history.Clear();
-            _selectedPath = selectPath;
-            _expandedPaths.Clear();
-            _expandedPaths.Add(summary.Root.FullPath);
-            Settings.LastScanPath = summary.RootPath;
-            SaveSettingsSafe();
-
-            FillRecentFiles(RecentFilesService.CollectFromSummary(summary));
-            RebuildTree();
-            UpdateRootProperties();
-
-            StatusText = summary.WasCancelled ? "Сканирование отменено" : "Готово";
-            StatsText = BuildStats(summary);
-            RaiseCommandStates();
-            return true;
-        }
-        catch (DirectoryNotFoundException ex)
-        {
-            StatusText = "Путь не найден";
-            MessageBox.Show(ex.Message, "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            StatusText = "Ошибка сканирования";
-            MessageBox.Show(ex.Message, "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
-        }
-        finally
-        {
-            if (ReferenceEquals(_operationCts, cts))
-            {
-                _operationCts = null;
-                IsBusy = false;
-            }
-
-            cts.Dispose();
+            if (!string.Equals(value, AddressBarPath, StringComparison.Ordinal))
+                ChooseTarget(value);
         }
     }
 
-    public async Task EnsureChildrenAsync(NodeViewModel viewModel)
+    public void ChooseTarget(string? path)
     {
-        if (viewModel.IsPlaceholder ||
-            viewModel.Model is not DirectoryNode directory ||
-            directory.IsLoaded)
+        if (IsWorking) return;
+        _selection.SelectTarget(path);
+        Selected = null;
+        Status = "";
+        NotifySession();
+    }
+    public async Task ReturnToResultsAsync()
+    {
+        if (!CanReturnToResults || !_selection.ReturnToResults()) return;
+        Status = _activeOptions is { } active && (active.IncludeHidden != Settings.IncludeHidden || active.IncludeSystem != Settings.IncludeSystem)
+            ? "Предыдущие результаты · новые параметры действуют при следующем анализе" : "Предыдущие результаты";
+        NotifyInfo();
+        await RebuildAsync(); // Только проекция сохранённого в памяти индекса, без чтения диска.
+    }
+    public string Filter { get => _filter; private set => SetProperty(ref _filter, value); }
+    private void SetAppliedFilter(string value)
+    {
+        _appliedFilter = value;
+        OnPropertyChanged(nameof(HasAppliedFilter));
+        OnPropertyChanged(nameof(ScanInfo));
+    }
+
+    public void RequestFilter(string text)
+    {
+        if (!CanSearch || text == Filter) return;
+        Filter = text;
+        _filterVersion++;
+        _filterOperation?.Cancel();
+        IsFiltering = true;
+    }
+
+    public async Task ApplyFilterAsync()
+    {
+        if (!CanSearch || _index is null || _navigation is null || CurrentRoot is null) return;
+        var version = _filterVersion;
+        await _filterTask; // Один рабочий запрос одновременно; новый всегда отменяет старый.
+        if (version != _filterVersion || !IsFiltering) return;
+        using var cts = new CancellationTokenSource();
+        _filterOperation = cts;
+        var token = cts.Token;
+        var index = _index; var root = CurrentRoot; var location = _navigation.Current;
+        var term = Filter; var analysisActive = AnalysisActive;
+        async Task SearchAsync()
         {
-            return;
-        }
-
-        if (IsBusy)
-        {
-            StatusText = "Дождитесь завершения текущей операции";
-            return;
-        }
-
-        var cts = new CancellationTokenSource();
-        _operationCts = cts;
-        IsBusy = true;
-        StatusText = $"Загрузка: {directory.Name}";
-
-        try
-        {
-            var progress = new Progress<ScanProgress>(value =>
-                StatsText = $"{value.FilesScanned:N0} файлов · {value.BytesText}");
-            var summary = await _scanner.LoadChildrenAsync(
-                directory,
-                BuildScanOptions(1, directory.FullPath),
-                progress,
-                cts.Token);
-
-            if (!cts.IsCancellationRequested)
+            try
             {
-                viewModel.SetChildren(BuildChildViewModels(directory, viewModel));
-                viewModel.IsExpanded = true;
-                _expandedPaths.Add(directory.FullPath);
-                MergeRecentFiles(summary.RecentFiles);
-                StatusText = "Готово";
-                StatsText = BuildStats(summary);
-                TreeChanged?.Invoke(this, EventArgs.Empty);
+                var view = await PrepareViewAsync(index, location, term,
+                    new HashSet<string>(_expanded, FileIndex.PathComparer), token, root);
+                var analysis = analysisActive
+                    ? await PrepareAnalysisAsync(index, location.Path, view.Root, term, token)
+                    : null;
+                if (version != _filterVersion || token.IsCancellationRequested) return;
+                Selected = null;
+                ApplyPreparedView(view, location);
+                if (analysis is not null) AnalysisRows = analysis;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (version == _filterVersion) DarkDialog.Show("Не удалось выполнить поиск", ex.Message); }
+            finally
+            {
+                if (ReferenceEquals(_filterOperation, cts)) _filterOperation = null;
+                if (version == _filterVersion) IsFiltering = false;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        _filterTask = SearchAsync();
+        await _filterTask;
+    }
+    public NodeSortMode Sort { get; set; }
+    public GroupingMode Grouping { get; set; }
+    public bool Recursive { get; set; }
+    public GroupingScope Scope => Recursive ? GroupingScope.Recursive : GroupingScope.Local;
+    public bool AnalysisActive { get; set; }
+    public AnalysisMode AnalysisMode { get; set; } = AnalysisMode.RecentlyModified;
+    private const int AnalysisDays = 30;
+    public IReadOnlyList<RowView> Rows { get => _rows; private set => SetProperty(ref _rows, value); }
+    public IReadOnlyList<SpaceSlice> Pie { get => _pie; private set => SetProperty(ref _pie, value); }
+    public IReadOnlyList<SpaceSlice> Map { get => _map; private set => SetProperty(ref _map, value); }
+    public IReadOnlyList<AnalysisRow> AnalysisRows { get => _analysis; private set => SetProperty(ref _analysis, value); }
+    public IReadOnlyList<Breadcrumb> Breadcrumbs { get => _breadcrumbs; private set => SetProperty(ref _breadcrumbs, value); }
+    public FileSystemNode? CurrentRoot { get => _root; private set => SetProperty(ref _root, value); }
+    public FileSystemNode? Selected { get => _selected; set { if (SetProperty(ref _selected, value)) OnPropertyChanged(nameof(Details)); } }
+    public string CurrentTitle => CurrentRoot?.Name ?? "Нет результатов";
+    public string CurrentPath => _navigation?.Current.Path ?? ScanPath;
+    public string RootPath => _index?.Root.FullPath ?? "";
+    public string CurrentSize => CurrentRoot is null ? "—" : SizeFormatter.Format(CurrentRoot.Size);
+    public string ScopeLabel => CurrentRoot is VirtualGroupNode v ? $"в группе «{v.Name}»" :
+        CurrentRoot is { } n && !FileIndex.PathComparer.Equals(n.FullPath, ScanPath) ? $"найдено в {n.FullPath}" : "найдено";
+    public string VolumeInfo => _index is null ? "" : _index.VolumeCapacity <= 0 ? "Ёмкость тома неизвестна" :
+        $"{SizeFormatter.Format(_index.VolumeUsed)} занято из {SizeFormatter.Format(_index.VolumeCapacity)}";
+    public string UsageExplanation => _index is null ? "Сначала выполните сканирование." :
+        $"В открытой области найдено: {CurrentSize}\nВо всём индексе: {SizeFormatter.Format(_index.Root.Size)}\n" +
+        $"На томе по данным Windows: {VolumeInfo}\n\n" +
+        "% от каталога — размер файла или папки, делённый на суммарный логический размер найденных объектов в открытой области. При переходе в папку или виртуальную группу основание меняется. Поиск по имени его не меняет.\n\n" +
+        "% ёмкости тома — логический размер объекта, делённый на общую ёмкость тома, включая свободное место. " +
+        "Дополнительный столбец «% занятого тома» делит размер на занятые байты по Windows.\n\n" +
+        "Найденное и занятое место могут различаться: настройки скрытых и системных файлов, ограничения доступа, ссылки, особенности NTFS, сжатие и размеры выделенных кластеров. " +
+        "Логический размер не равен объёму, который гарантированно освободится после удаления.";
+    public string ScanInfo => !HasData || CurrentRoot is null ? "" :
+        (HasAppliedFilter ? $"Найдено: {Rows.Count:N0} · " : "") +
+        $"В каталоге: {(CurrentRoot.IsDirectory ? CurrentRoot.ChildCount : 1):N0} объектов" +
+        (_index?.IsStale == true ? " · снимок" : "");
+    public bool HasScanErrors => HasData && _index?.ErrorCount > 0;
+    public string ErrorLabel => _index is null ? "" : $"Не все объекты прочитаны: {_index.ErrorCount:N0}";
+    public string ErrorDetails
+    {
+        get
         {
-            StatusText = "Не удалось загрузить каталог";
-            MessageBox.Show(ex.Message, "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        finally
-        {
-            if (ReferenceEquals(_operationCts, cts))
-            {
-                _operationCts = null;
-                IsBusy = false;
-            }
-
-            cts.Dispose();
+            if (_index is null || _index.ErrorCount == 0) return "При сканировании не зарегистрировано ошибок чтения.";
+            var samples = _index.Errors;
+            var denied = samples.Count(e => e.IsAccessDenied);
+            var text = $"Зарегистрировано попыток чтения с ошибкой: {_index.ErrorCount:N0}. Это не обязательно число файлов: одна недоступная папка может содержать много объектов. " +
+                "Часть данных могла не попасть в результат, поэтому найденный размер может быть неполным.\n\n" +
+                "Частые причины — права доступа, файл используется системой, объект изменился или исчез во время сканирования. Системные и скрытые файлы также зависят от настроек. " +
+                "Это не означает, что диск неисправен. Не удаляйте системные файлы и не изменяйте права доступа ради анализа.";
+            if (samples.Count == 0) return text + "\n\nСнимок сохранил количество ошибок, но не список путей. Новый анализ даст подробности.";
+            return text + $"\n\nСохранено примеров: {samples.Count:N0}; из них отказов в доступе: {denied:N0}.\n\n" +
+                string.Join("\n\n", samples.Select(e => $"{(e.IsAccessDenied ? "Нет доступа" : "Не удалось прочитать")} — {e.Path}\n{e.Message}"));
         }
     }
-
-    /// <summary>Двойной клик: папка (включая виртуальную) становится корнем дерева.</summary>
-    public async Task OpenNodeAsync(NodeViewModel node)
+    public string Details => Selected is not { } n ? "Выберите файл или папку" :
+        $"{n.Name}\n{SizeFormatter.FormatExact(n.Size)}\n{(n.IsVirtual ? "Виртуальная папка" : n.FullPath)}\nИзменён: {(n.LastWriteTime == DateTime.MinValue ? "—" : n.LastWriteTime.ToString("dd.MM.yyyy HH:mm"))}\n" +
+        (n.IsDirectory ? $"Вложено: {n.FilesInSubtree:N0} файлов, {n.FoldersInSubtree:N0} папок" : $"Тип: {FileTypeClassifier.GetDisplayName(Path.GetExtension(n.Name))}");
+    public bool CanBack => CanUseResults && _navigation?.HasBack == true;
+    public bool CanForward => CanUseResults && _navigation?.HasForward == true;
+    public bool CanUp => CanUseResults && _navigation is not null && (_navigation.Current.IsGroup || _index?.Find(_navigation.Current.Path)?.ParentDirectory is not null);
+    public string? DestinationFolder => !HasData ? null : Selected is DirectoryNode { IsVirtual: false } dir ? dir.FullPath :
+        CurrentRoot is DirectoryNode { IsVirtual: false } root ? root.FullPath : null;
+    public ScanOptions Options => _activeOptions ?? BuildOptions();
+    private ScanOptions BuildOptions() => new()
     {
-        if (node.IsPlaceholder || !node.IsDirectory)
-        {
-            return;
-        }
-
-        if (node.IsUnloadedDirectory)
-        {
-            await EnsureChildrenAsync(node);
-            if (!node.IsLoaded)
-            {
-                return;
-            }
-        }
-
-        if (node.Model is DirectoryNode { IsLoaded: false })
-        {
-            return;
-        }
-
-        _history.Push(new NavigationEntry(_displayRoot, _displayRootOwner, _selectedPath));
-        _displayRoot = node.Model;
-        _displayRootOwner = node.IsVirtual ? node.GroupOwner : null;
-        _selectedPath = null;
-        SelectedNode = null;
-        RebuildTree();
-        StatusText = $"Открыто: {CurrentRootTitle}";
-    }
-
-    public void GoUp()
-    {
-        if (_history.Count == 0)
-        {
-            return;
-        }
-
-        var entry = _history.Pop();
-        _displayRoot = entry.Root;
-        _displayRootOwner = entry.GroupOwner;
-        _selectedPath = entry.SelectedPath;
-        RebuildTree();
-        StatusText = $"Открыто: {CurrentRootTitle}";
-    }
-
-    private async void OpenSelected()
-    {
-        if (SelectedNode is { IsDirectory: true, IsPlaceholder: false } node)
-        {
-            await OpenNodeAsync(node);
-        }
-    }
-
-    public void GoHome()
-    {
-        if (_rootModel is null || ReferenceEquals(_displayRoot, _rootModel))
-        {
-            return;
-        }
-
-        _history.Push(new NavigationEntry(_displayRoot, _displayRootOwner, _selectedPath));
-        _displayRoot = _rootModel;
-        _displayRootOwner = null;
-        _selectedPath = null;
-        RebuildTree();
-        StatusText = $"Корень: {CurrentRootTitle}";
-    }
-
-    public void NavigateToBreadcrumb(BreadcrumbItem? item)
-    {
-        if (item is null || ReferenceEquals(item.Target, _displayRoot))
-        {
-            return;
-        }
-
-        _history.Push(new NavigationEntry(_displayRoot, _displayRootOwner, _selectedPath));
-        _displayRoot = item.Target;
-        _displayRootOwner = item.GroupOwner;
-        _selectedPath = null;
-        RebuildTree();
-        StatusText = $"Открыто: {CurrentRootTitle}";
-    }
-
-    public async Task NavigateToNodeAsync(FileSystemNode node)
-    {
-        if (_rootModel is not null)
-        {
-            var found = _rootModel.Descendants().FirstOrDefault(item =>
-                string.Equals(item.FullPath, node.FullPath, StringComparison.OrdinalIgnoreCase));
-
-            if (found is not null)
-            {
-                if (GroupingMode != GroupingMode.None)
-                {
-                    SetGroupingSilently(GroupingMode.None);
-                }
-
-                foreach (var ancestor in found.SelfAndAncestors())
-                {
-                    _expandedPaths.Add(ancestor.FullPath);
-                }
-
-                _history.Push(new NavigationEntry(_displayRoot, _displayRootOwner, _selectedPath));
-                _displayRoot = found.IsDirectory ? found : found.ParentDirectory ?? _rootModel;
-                _displayRootOwner = null;
-                _selectedPath = found.IsDirectory ? null : found.FullPath;
-                RebuildTree();
-                StatusText = $"Выбран: {found.Name}";
-                return;
-            }
-        }
-
-        var parentPath = Path.GetDirectoryName(node.FullPath);
-        if (!string.IsNullOrWhiteSpace(parentPath))
-        {
-            ScanPath = parentPath;
-            await ScanAsync(parentPath, 1, node.FullPath);
-        }
-    }
-
-    public void SetExpanded(string path, bool expanded)
-    {
-        if (expanded)
-        {
-            _expandedPaths.Add(path);
-        }
-        else
-        {
-            _expandedPaths.Remove(path);
-        }
-    }
-
-    private void OnNodeViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(NodeViewModel.IsExpanded) ||
-            sender is not NodeViewModel { IsPlaceholder: false } node)
-        {
-            return;
-        }
-
-        if (node.IsExpanded)
-        {
-            _expandedPaths.Add(node.FullPath);
-        }
-        else
-        {
-            _expandedPaths.Remove(node.FullPath);
-        }
-    }
-
-    public void SelectNode(NodeViewModel? node)
-    {
-        if (node is null || node.IsPlaceholder)
-        {
-            return;
-        }
-
-        SelectedNode = node;
-    }
-
-    public void Dispose()
-    {
-        _operationCts?.Cancel();
-        _operationCts?.Dispose();
-    }
-
-    /// <summary>Сохраняет размеры окна в пользовательские настройки.</summary>
-    public void SaveWindowState(double width, double height, bool maximized)
-    {
-        Settings.WindowWidth = width;
-        Settings.WindowHeight = height;
-        Settings.WindowMaximized = maximized;
-        SaveSettingsSafe();
-    }
-
-    private async Task ScanCurrentAsync()
-    {
-        await ScanAsync(ScanPath, SelectedDepthOption?.Value ?? Settings.ScanDepth);
-    }
-
-    /// <summary>
-    /// Обновляет данные с диска, не сбрасывая навигацию: после пересканирования
-    /// восстанавливаются текущая папка и история «Назад».
-    /// </summary>
-    private async Task RefreshAsync()
-    {
-        if (_rootModel is null || _displayRoot is null)
-        {
-            await ScanCurrentAsync();
-            return;
-        }
-
-        var rootPath = _rootModel.FullPath;
-        var currentPath = _displayRoot is VirtualGroupNode ? null : _displayRoot.FullPath;
-        var historyPaths = _history
-            .Select(entry => (Root: entry.Root?.FullPath, entry.SelectedPath))
-            .ToArray();
-
-        var success = await ScanAsync(rootPath, SelectedDepthOption?.Value ?? Settings.ScanDepth);
-
-        if (!success || _rootModel is null)
-        {
-            return;
-        }
-
-        _history.Clear();
-        foreach (var entry in historyPaths.Reverse())
-        {
-            var target = entry.Root is null ? null : FindNodeByPath(_rootModel, entry.Root);
-            _history.Push(new NavigationEntry(target, null, entry.SelectedPath));
-        }
-
-        if (currentPath is not null &&
-            FindNodeByPath(_rootModel, currentPath) is { } restored)
-        {
-            _displayRoot = restored;
-            _displayRootOwner = null;
-        }
-
-        RebuildTree();
-        StatusText = $"Обновлено: {CurrentRootTitle}";
-    }
-
-    /// <summary>
-    /// Открывает выбранную папку как корень дерева внутри текущего сканирования.
-    /// В отличие от нового сканирования, история навигации сохраняется.
-    /// </summary>
-    private async Task OpenSelectedFolderAsync()
-    {
-        if (SelectedNode is { IsDirectory: true, IsPlaceholder: false } node)
-        {
-            await OpenNodeAsync(node);
-        }
-    }
-
-    private void BrowseForFolder()
-    {
-        var dialog = new OpenFolderDialog
-        {
-            Title = "Выберите папку или диск для анализа",
-            Multiselect = false
-        };
-
-        if (dialog.ShowDialog() == true)
-        {
-            ScanPath = dialog.FolderName;
-        }
-    }
-
-    private void CancelOperation()
-    {
-        _operationCts?.Cancel();
-        StatusText = "Отмена…";
-    }
-
-    private void SaveState()
-    {
-        if (_rootModel is null)
-        {
-            MessageBox.Show("Сначала просканируйте диск или папку.", "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var dialog = new SaveFileDialog
-        {
-            Title = "Сохранить состояние SpaceTree",
-            Filter = "Состояние SpaceTree (*.spacetree.json)|*.spacetree.json|JSON (*.json)|*.json",
-            FileName = JsonStateStore.GetDefaultStatePath(_rootModel.FullPath),
-            AddExtension = true,
-            DefaultExt = ".spacetree.json"
-        };
-
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
-
-        try
-        {
-            var state = new WorkspaceState
-            {
-                RootPath = _rootModel.FullPath,
-                Root = TreeSnapshot.Capture(_rootModel),
-                Settings = Settings.Clone(),
-                SortMode = SortMode,
-                GroupingMode = GroupingMode,
-                ScanDepth = SelectedDepthOption?.Value ?? Settings.ScanDepth,
-                SelectedPath = _selectedPath,
-                ExpandedPaths = _expandedPaths.ToList()
-            };
-
-            _stateStore.Save(dialog.FileName, state);
-            StatusText = $"Состояние сохранено: {dialog.FileName}";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            MessageBox.Show($"Не удалось сохранить состояние: {ex.Message}", "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    private void LoadState()
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "Загрузить состояние SpaceTree",
-            Filter = "Состояние SpaceTree (*.spacetree.json)|*.spacetree.json|JSON (*.json)|*.json|Все файлы (*.*)|*.*"
-        };
-
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
-
-        try
-        {
-            var state = _stateStore.Load(dialog.FileName);
-            LoadStateCore(state, dialog.FileName);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
-        {
-            MessageBox.Show($"Не удалось загрузить состояние: {ex.Message}", "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    /// <summary>Загрузка состояния без диалога (используется аргументом --load).</summary>
-    public async Task<bool> LoadStateFileAsync(string path)
-    {
-        await Task.Yield();
-
-        try
-        {
-            var state = _stateStore.Load(path);
-            return LoadStateCore(state, path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
-        {
-            MessageBox.Show($"Не удалось загрузить состояние: {ex.Message}", "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
-        }
-    }
-
-    private bool LoadStateCore(WorkspaceState state, string path)
-    {
-        if (state.Root is null)
-        {
-            throw new InvalidDataException("В файле состояния нет дерева.");
-        }
-
-        _rootModel = TreeSnapshot.Restore(state.Root);
-        _displayRoot = _rootModel;
-        _displayRootOwner = null;
-        _history.Clear();
-        _lastSummary = null;
-        _selectedPath = state.SelectedPath;
-        _expandedPaths.Clear();
-        foreach (var expanded in state.ExpandedPaths)
-        {
-            _expandedPaths.Add(expanded);
-        }
-
-        _expandedPaths.Add(_rootModel.FullPath);
-
-        Settings = state.Settings.Clone();
-        Settings.Normalize();
-        _settingsService.Replace(Settings);
-        SaveSettingsSafe();
-
-        SyncOptionSelections(state.SortMode, state.GroupingMode, state.ScanDepth);
-        FillRecentFiles(RecentFilesService.Collect(
-            _rootModel,
-            Settings.RecentDays,
-            ScanOptions.RelativeRecentMinSizeBytes(_rootModel.FullPath),
-            100));
-
-        RebuildTree();
-        UpdateRootProperties();
-        SettingsApplied?.Invoke(this, Settings);
-
-        StatusText = $"Состояние загружено: {Path.GetFileName(path)}";
-        StatsText = $"{_rootModel.FullPath} · {SizeFormatter.Format(_rootModel.Size)} · сохранено {state.SavedAt:dd.MM.yyyy HH:mm}";
-        RaiseCommandStates();
-        return true;
-    }
-
-    private void OpenSettings()
-    {
-        if (SettingsEditor is null)
-        {
-            return;
-        }
-
-        var edited = SettingsEditor(Settings.Clone());
-        if (edited is null)
-        {
-            return;
-        }
-
-        edited.Normalize();
-        Settings = edited;
-        _settingsService.Replace(Settings);
-        SaveSettingsSafe();
-
-        if (_initialized)
-        {
-            SyncOptionSelections(Settings.SortMode, Settings.GroupingMode, Settings.ScanDepth);
-            RebuildTree();
-        }
-
-        SettingsApplied?.Invoke(this, Settings);
-        StatusText = "Настройки применены";
-    }
-
-    private void DeleteSelected()
-    {
-        if (SelectedNode is { IsDeletable: true } viewModel)
-        {
-            DeleteNode(viewModel);
-        }
-    }
-
-    private void DeleteNode(NodeViewModel viewModel)
-    {
-        var model = viewModel.Model;
-        var parentBeforeDelete = model.ParentDirectory;
-
-        if (viewModel.IsVirtual)
-        {
-            MessageBox.Show(
-                "Виртуальную папку нельзя удалить: на диске её не существует. Выберите файл или папку внутри.",
-                "SpaceTree",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return;
-        }
-
-        if (Settings.ConfirmDeletion)
-        {
-            var message = $"Удалить {(viewModel.IsDirectory ? "папку" : "файл")}?\n\n" +
-                          $"{model.FullPath}\n\nРазмер: {viewModel.SizeText}\n\n" +
-                          $"Способ: {(Settings.UseRecycleBin ? "в корзину Windows" : "безвозвратно")}";
-            var answer = MessageBox.Show(
-                message,
-                "Подтверждение удаления",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
-
-            if (answer != MessageBoxResult.Yes)
-            {
-                return;
-            }
-        }
-
-        var mode = Settings.UseRecycleBin ? DeletionMode.RecycleBin : DeletionMode.Permanent;
-        var result = _deletionService.Delete(model, mode);
-
-        if (!result.Success)
-        {
-            MessageBox.Show($"Не удалось удалить: {result.Error}", "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
-        }
-
-        RemoveRecentByPath(model.FullPath);
-
-        if (ReferenceEquals(_rootModel, model))
-        {
-            _rootModel = null;
-            _displayRoot = null;
-            _displayRootOwner = null;
-            _history.Clear();
-            _lastSummary = null;
-            RootNodes.Clear();
-            RecentFiles.Clear();
-            SelectedNode = null;
-            OnPropertyChanged(nameof(HasRecentFiles));
-            StatusText = "Корневой объект удалён";
-            StatsText = "Выберите другой путь для анализа";
-            UpdateRootProperties();
-            RebuildTree();
-            RaiseCommandStates();
-            return;
-        }
-
-        _expandedPaths.RemoveWhere(path =>
-            string.Equals(path, model.FullPath, StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith(model.FullPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
-
-        if (ReferenceEquals(_displayRoot, model))
-        {
-            _displayRoot = parentBeforeDelete ?? _rootModel;
-            _displayRootOwner = null;
-            _history.Clear();
-        }
-
-        SelectedNode = null;
-        _selectedPath = null;
-        RebuildTree();
-        StatusText = $"Удалено ({ModeName(mode)}): {model.Name}";
-        StatsText = _lastSummary is null
-            ? "Готово"
-            : BuildStats(_lastSummary);
-        RaiseCommandStates();
-    }
-
-    private void OpenSelectedInExplorer()
-    {
-        if (SelectedNode is not { IsPlaceholder: false } node)
-        {
-            return;
-        }
-
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = "explorer.exe",
-                Arguments = $"/select,\"{node.FullPath}\"",
-                UseShellExecute = true
-            });
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message, "SpaceTree", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
-    private void ShowErrors()
-    {
-        if (_lastSummary is null || _lastSummary.Errors.Count == 0)
-        {
-            return;
-        }
-
-        var lines = _lastSummary.Errors
-            .Take(20)
-            .Select(error => $"• {error.Path}\n  {error.Message}");
-
-        var suffix = _lastSummary.Errors.Count > 20
-            ? $"\n\n…и ещё {_lastSummary.Errors.Count - 20}."
-            : string.Empty;
-
-        MessageBox.Show(
-            $"Ошибки доступа и ввода-вывода ({_lastSummary.Errors.Count}):\n\n" +
-            string.Join("\n\n", lines) + suffix,
-            "SpaceTree",
-            MessageBoxButton.OK,
-            MessageBoxImage.Warning);
-    }
-
-    private ScanOptions BuildScanOptions(int depth, string rootPath) => new()
-    {
-        IncludeHidden = Settings.IncludeHidden,
-        IncludeSystem = Settings.IncludeSystem,
-        MaxDepth = depth <= 0 ? Settings.ScanDepth : depth,
-        RecentFileDays = Settings.RecentDays,
-        RecentFileMinSizeBytes = ScanOptions.RelativeRecentMinSizeBytes(rootPath),
-        MaxTrackedFiles = 100,
-        ProgressIntervalMs = 150
+        IncludeHidden = Settings.IncludeHidden, IncludeSystem = Settings.IncludeSystem, MaxDepth = int.MaxValue,
+        RecentFileDays = Settings.RecentDays, RecentFileMinSizeBytes = Settings.RecentMinMegabytes * 1024L * 1024
     };
 
-    private void RebuildTree()
+    private async Task RunAsync(Func<CancellationToken, Task> action, bool showStop = true, string? temporaryStatus = null)
     {
-        RootNodes.Clear();
-
-        if (_displayRoot is not null)
-        {
-            var rootViewModel = CreateViewModel(_displayRoot, parent: null, isRoot: true);
-            rootViewModel.IsExpanded = true;
-            RootNodes.Add(rootViewModel);
-
-            if (!string.IsNullOrEmpty(_selectedPath))
-            {
-                var selected = FindViewModel(rootViewModel, _selectedPath);
-                if (selected is not null)
-                {
-                    SetSelectedRecursive(rootViewModel, selected);
-                    _selectedNode = selected;
-                }
-                else
-                {
-                    _selectedNode = null;
-                }
-            }
-            else
-            {
-                _selectedNode = null;
-            }
-        }
-        else
-        {
-            _selectedNode = null;
-        }
-
-        OnPropertyChanged(nameof(SelectedNode));
-        OnPropertyChanged(nameof(HasSelection));
-        OnPropertyChanged(nameof(HasTree));
-        UpdateBreadcrumbs();
-        RaiseCommandStates();
-        TreeChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void UpdateBreadcrumbs()
-    {
-        Breadcrumbs.Clear();
-
-        if (_displayRoot is not null)
-        {
-            foreach (var item in BuildBreadcrumbItems())
-            {
-                Breadcrumbs.Add(item);
-            }
-        }
-
-        OnPropertyChanged(nameof(CanGoUp));
-        OnPropertyChanged(nameof(CurrentRootTitle));
-        OnPropertyChanged(nameof(CurrentRootPath));
-    }
-
-    private IEnumerable<BreadcrumbItem> BuildBreadcrumbItems()
-    {
-        if (_displayRoot is VirtualGroupNode group)
-        {
-            if (_displayRootOwner is not null)
-            {
-                foreach (var ancestor in _displayRootOwner.SelfAndAncestors().Reverse())
-                {
-                    yield return new BreadcrumbItem(ancestor, null, ancestor.Name);
-                }
-            }
-
-            yield return new BreadcrumbItem(group, _displayRootOwner, CurrentRootTitle, IsCurrent: true);
-            yield break;
-        }
-
-        var chain = _displayRoot!.SelfAndAncestors().Reverse().ToArray();
-
-        for (var index = 0; index < chain.Length; index++)
-        {
-            var node = chain[index];
-            var isCurrent = index == chain.Length - 1;
-            yield return new BreadcrumbItem(node, null, isCurrent ? CurrentRootTitle : node.Name, isCurrent);
-        }
-    }
-
-    private NodeViewModel CreateViewModel(FileSystemNode node, NodeViewModel? parent, bool isRoot = false, FileSystemNode? groupOwner = null)
-    {
-        var viewModel = new NodeViewModel(node, parent)
-        {
-            GroupOwner = groupOwner,
-            IsExpanded = _expandedPaths.Contains(node.FullPath) || isRoot,
-            IsSelected = string.Equals(_selectedPath, node.FullPath, StringComparison.OrdinalIgnoreCase)
-        };
-        viewModel.PropertyChanged += OnNodeViewModelPropertyChanged;
-
-        if (node is not DirectoryNode directory)
-        {
-            return viewModel;
-        }
-
-        if (!directory.IsLoaded)
-        {
-            viewModel.AddPlaceholder();
-            return viewModel;
-        }
-
-        if (isRoot && _displayRoot is DirectoryNode && _displayRoot is not VirtualGroupNode &&
-            GroupingMode != GroupingMode.None && string.IsNullOrEmpty(FilterText))
-        {
-            var groups = VirtualGrouper.Group(directory, GroupingMode);
-            if (groups.Count > 0)
-            {
-                foreach (var group in groups)
-                {
-                    viewModel.Children.Add(CreateViewModel(group, viewModel, groupOwner: directory));
-                }
-
-                return viewModel;
-            }
-        }
-
-        var children = NodeSorter.Sort(directory.Children, SortMode);
-
-        foreach (var child in children)
-        {
-            if (!string.IsNullOrEmpty(FilterText))
-            {
-                var filtered = CreateFilteredViewModel(child, viewModel);
-                if (filtered is not null)
-                {
-                    viewModel.Children.Add(filtered);
-                }
-            }
-            else
-            {
-                viewModel.Children.Add(CreateViewModel(child, viewModel));
-            }
-        }
-
-        return viewModel;
-    }
-
-    private NodeViewModel? CreateFilteredViewModel(FileSystemNode node, NodeViewModel parent)
-    {
-        var selfMatches =
-            node.Name.Contains(FilterText, StringComparison.CurrentCultureIgnoreCase) ||
-            node.FullPath.Contains(FilterText, StringComparison.CurrentCultureIgnoreCase);
-
-        if (selfMatches)
-        {
-            return CreateViewModel(node, parent);
-        }
-
-        if (node is not DirectoryNode { IsLoaded: true } directory)
-        {
-            return null;
-        }
-
-        var viewModel = new NodeViewModel(node, parent)
-        {
-            IsExpanded = true,
-            IsSelected = string.Equals(_selectedPath, node.FullPath, StringComparison.OrdinalIgnoreCase)
-        };
-        viewModel.PropertyChanged += OnNodeViewModelPropertyChanged;
-
-        foreach (var child in NodeSorter.Sort(directory.Children, SortMode))
-        {
-            var childViewModel = CreateFilteredViewModel(child, viewModel);
-            if (childViewModel is not null)
-            {
-                viewModel.Children.Add(childViewModel);
-            }
-        }
-
-        return viewModel.Children.Count > 0 ? viewModel : null;
-    }
-
-    private IEnumerable<NodeViewModel> BuildChildViewModels(DirectoryNode directory, NodeViewModel parent)
-    {
-        foreach (var child in NodeSorter.Sort(directory.Children, SortMode))
-        {
-            if (!string.IsNullOrEmpty(FilterText))
-            {
-                var filtered = CreateFilteredViewModel(child, parent);
-                if (filtered is not null)
-                {
-                    yield return filtered;
-                }
-            }
-            else
-            {
-                yield return CreateViewModel(child, parent);
-            }
-        }
-    }
-
-    private static NodeViewModel? FindViewModel(NodeViewModel root, string path)
-    {
-        if (string.Equals(root.FullPath, path, StringComparison.OrdinalIgnoreCase))
-        {
-            return root;
-        }
-
-        foreach (var child in root.Children)
-        {
-            var found = FindViewModel(child, path);
-            if (found is not null)
-            {
-                return found;
-            }
-        }
-
-        return null;
-    }
-
-    private static FileSystemNode? FindNodeByPath(FileSystemNode root, string path)
-    {
-        if (string.Equals(root.FullPath, path, StringComparison.OrdinalIgnoreCase))
-        {
-            return root;
-        }
-
-        foreach (var descendant in root.Descendants())
-        {
-            if (string.Equals(descendant.FullPath, path, StringComparison.OrdinalIgnoreCase))
-            {
-                return descendant;
-            }
-        }
-
-        return null;
-    }
-
-    private static void SetSelectedRecursive(NodeViewModel root, NodeViewModel selected)
-    {
-        root.IsSelected = ReferenceEquals(root, selected);
-
-        foreach (var child in root.Children)
-        {
-            if (ReferenceEquals(child, selected))
-            {
-                child.IsSelected = true;
-            }
-            else
-            {
-                SetSelectedRecursive(child, selected);
-            }
-        }
-    }
-
-    private void FillRecentFiles(IEnumerable<FileSystemNode> nodes)
-    {
-        RecentFiles.Clear();
-        foreach (var node in nodes.Take(100))
-        {
-            RecentFiles.Add(new RecentFileViewModel(node));
-        }
-
-        OnPropertyChanged(nameof(HasRecentFiles));
-    }
-
-    private void MergeRecentFiles(IEnumerable<FileSystemNode> nodes)
-    {
-        var existing = RecentFiles.Select(item => item.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var added = false;
-
-        foreach (var node in nodes.OrderByDescending(node => node.LastActivity))
-        {
-            if (existing.Add(node.FullPath))
-            {
-                RecentFiles.Add(new RecentFileViewModel(node));
-                added = true;
-            }
-        }
-
-        if (added)
-        {
-            var sorted = RecentFiles.OrderByDescending(item => item.Node.LastActivity).Take(100).ToArray();
-            RecentFiles.Clear();
-            foreach (var item in sorted)
-            {
-                RecentFiles.Add(item);
-            }
-
-            OnPropertyChanged(nameof(HasRecentFiles));
-        }
-    }
-
-    private void RemoveRecentByPath(string path)
-    {
-        var removed = RecentFiles
-            .Where(item =>
-                string.Equals(item.FullPath, path, StringComparison.OrdinalIgnoreCase) ||
-                item.FullPath.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-
-        foreach (var item in removed)
-        {
-            RecentFiles.Remove(item);
-        }
-
-        OnPropertyChanged(nameof(HasRecentFiles));
-    }
-
-    private void SyncOptionSelections(NodeSortMode sortMode, GroupingMode groupingMode, int depth)
-    {
-        _selectedSortOption = SortOptions.FirstOrDefault(option => option.Value == sortMode) ?? SortOptions[0];
-        _selectedGroupingOption = GroupingOptions.FirstOrDefault(option => option.Value == groupingMode) ?? GroupingOptions[0];
-        _selectedDepthOption = DepthOptions.FirstOrDefault(option => option.Value == depth)
-                               ?? DepthOptions.First(option => option.Value == 2);
-
-        Settings.SortMode = _selectedSortOption.Value;
-        Settings.GroupingMode = _selectedGroupingOption.Value;
-        Settings.ScanDepth = _selectedDepthOption.Value;
-
-        OnPropertyChanged(nameof(SelectedSortOption));
-        OnPropertyChanged(nameof(SelectedGroupingOption));
-        OnPropertyChanged(nameof(SelectedDepthOption));
-    }
-
-    private void SetGroupingSilently(GroupingMode mode)
-    {
-        _selectedGroupingOption = GroupingOptions.First(option => option.Value == mode);
-        Settings.GroupingMode = mode;
-        OnPropertyChanged(nameof(SelectedGroupingOption));
-    }
-
-    private void UpdateRootProperties()
-    {
-        OnPropertyChanged(nameof(CurrentRootPath));
-        OnPropertyChanged(nameof(HasErrors));
-        RaiseCommandStates();
-    }
-
-    private void RaiseCommandStates()
-    {
-        foreach (var command in _commands)
-        {
-            command.RaiseCanExecuteChanged();
-        }
-
-        OnPropertyChanged(nameof(CanGoUp));
-        OnPropertyChanged(nameof(HasErrors));
-    }
-
-    private void SaveSettingsSafe()
-    {
+        if (IsWorking) return;
+        using var cts = new CancellationTokenSource();
+        _operation = cts;
+        _showStop = showStop;
+        var previousStatus = Status;
+        if (temporaryStatus is not null) Status = temporaryStatus;
+        IsBusy = true;
         try
         {
-            _settingsService.Save();
+            await action(cts.Token);
+            if (temporaryStatus is not null && Status == temporaryStatus) Status = previousStatus;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Настройки не критичны для работы; не прерываем операцию.
-        }
+        catch (OperationCanceledException) { Status = "Операция отменена"; }
+        catch (Exception ex) { Status = "Ошибка: " + ex.Message; DarkDialog.Show("Не удалось выполнить операцию", ex.Message); }
+        finally { _operation = null; _showStop = false; IsBusy = false; NotifyInfo(); }
     }
 
-    private static string BuildStats(ScanSummary summary)
+    // Единственная команда запуска нового анализа — явное нажатие «Анализ».
+    public Task AnalyzeSelectedAsync() => CanAnalyze ? AnalyzeAsync(ScanPath, preserveLocation: false) : Task.CompletedTask;
+
+    private Task AnalyzeAsync(string path, bool preserveLocation) => RunAsync(async token =>
     {
-        var errors = summary.Errors.Count > 0 ? $" · ошибок: {summary.Errors.Count}" : string.Empty;
-        return $"{summary.FileCount:N0} файлов · {summary.DirectoryCount:N0} папок · " +
-               $"{SizeFormatter.Format(summary.TotalBytes)} · {summary.ElapsedText}{errors}";
+        var originalLocation = preserveLocation ? _navigation?.Current : null;
+        // Новый индекс не содержит ссылок на элементы старого снимка.
+        while (originalLocation?.Remainder is { } visual) originalLocation = visual.Parent;
+        _selection.SelectTarget(path);
+        if (!_selection.TryBeginAnalysis(out var chosen)) return;
+        NotifySession();
+        try
+        {
+            Status = "Подготовка анализа…";
+            var requested = Path.TrimEndingDirectorySeparator(Path.GetFullPath(chosen.Trim().Trim('"')));
+            var options = BuildOptions();
+            // Явный анализ всегда читает текущее состояние диска.
+            Status = "Анализ: 0 объектов";
+            var acceptProgress = true;
+            var progress = new Progress<ScanProgress>(p =>
+            {
+                if (acceptProgress && !token.IsCancellationRequested)
+                    Status = $"Анализ: {p.FilesScanned + p.DirectoriesScanned:N0} объектов · {p.BytesText}";
+            });
+            FileIndex fresh;
+            try { fresh = await Task.Run(() => FileIndex.ScanAsync(requested, options, progress, token), token); }
+            finally { acceptProgress = false; }
+            var navigation = new IndexNavigation(fresh.Root.FullPath);
+            if (originalLocation is not null && fresh.Find(originalLocation.Path) is not null)
+                navigation.Go(originalLocation);
+
+            Status = "Подготовка результатов…";
+            var view = await PrepareViewAsync(fresh, navigation.Current, "", new HashSet<string>(FileIndex.PathComparer), token);
+            token.ThrowIfCancellationRequested();
+
+            // После готовой проекции сохраняем снимок до разблокировки файловых операций.
+            // Отмена записи кэша не уничтожает уже завершённый анализ.
+            var completedStatus = "Анализ завершён";
+            if (Settings.CacheEnabled)
+            {
+                Status = "Сохранение индекса…";
+                try { await Task.Run(() => _cache.SaveAsync(fresh, options, token), token); }
+                catch (OperationCanceledException) { completedStatus = "Анализ завершён · сохранение кэша отменено"; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || ex is ArgumentException { ParamName: "fileTime" })
+                { completedStatus = "Анализ завершён · кэш не сохранён"; }
+            }
+            _tracker?.Dispose(); _tracker = null;
+            _index = fresh; _activeOptions = options; _navigation = navigation;
+            _expanded.Clear(); Selected = null; Filter = ""; AnalysisRows = [];
+            ApplyPreparedView(view, navigation.Current);
+            _selection.CompleteAnalysis(navigation.Current.Path);
+            Settings.LastScanPath = requested;
+            SaveSettings();
+            StartWatcher();
+            Status = completedStatus;
+            NotifyInfo();
+            if (AnalysisActive) await BuildAnalysisAsync(CancellationToken.None);
+        }
+        finally
+        {
+            // Отмена до публикации оставляет прежние результаты и новый путь для повторной попытки.
+            _selection.CancelAnalysis();
+            NotifySession();
+        }
+    });
+
+    // Обновление возможно только после публикации результатов, а не на стартовом экране.
+    public Task RefreshAsync() => CanUseResults && _index is not null
+        ? AnalyzeAsync(_index.Root.FullPath, preserveLocation: true) : Task.CompletedTask;
+
+    public Task UpdateChangesAsync()
+    {
+        if (!CanUseResults) return Task.CompletedTask;
+        if (_index is null || _tracker is null || _tracker.RequiresFullScan || _index.IsStale)
+            return RefreshAsync();
+        return RunAsync(async token =>
+        {
+            var paths = _tracker.Drain().OrderBy(p => p.Length).ToArray();
+            if (paths.Length == 0) { Status = "Изменений не замечено"; return; }
+            var index = _index;
+            Status = "Обновление изменившихся объектов…";
+            try
+            {
+                await Task.Run(async () =>
+                {
+                    var processed = new List<string>();
+                    foreach (var path in paths)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (FileIndex.PathComparer.Equals(path, index.Root.FullPath)) continue;
+                        if (processed.Any(parent => PathSafety.IsInside(path, parent))) continue;
+                        await index.RefreshEntryAsync(path, Options, token);
+                        processed.Add(path);
+                    }
+                    index.MarkUpdated();
+                }, token);
+            }
+            catch { index.MarkStale(); throw; }
+            EnsureLocation();
+            await BuildViewAsync(token);
+            Status = "Изменения обновлены";
+        });
     }
 
-    private static string ModeName(DeletionMode mode) =>
-        mode == DeletionMode.RecycleBin ? "корзина" : "безвозвратно";
+    private void StartWatcher()
+    {
+        _tracker?.Dispose(); _tracker = null;
+        if (_index?.Root is DirectoryNode)
+        {
+            try { _tracker = new IndexChangeTracker(_index.Root.FullPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+        HasChanges = false;
+    }
+    public void PollChanges()
+    {
+        if (IsWorking) return;
+        HasChanges = _tracker?.HasChanges == true;
+        if (_tracker?.RequiresFullScan == true)
+        {
+            _index?.MarkStale();
+            NotifyInfo();
+        }
+    }
 
-    private static string Shorten(string value, int maxLength) =>
-        value.Length <= maxLength ? value : "…" + value[^Math.Max(0, maxLength - 1)..];
+    public Task RebuildAsync() => CanUseResults ? RunAsync(BuildViewAsync, showStop: false, temporaryStatus: "Обновление представления…") : Task.CompletedTask;
+    private sealed record PreparedView(FileSystemNode Root, IReadOnlyList<RowView> Rows,
+        IReadOnlyList<FileSystemNode> ChartItems, IReadOnlyList<SpaceSlice> Pie,
+        IReadOnlyList<SpaceSlice> Map, long Revision, bool PieReady, bool MapReady);
 
-    private sealed record NavigationEntry(FileSystemNode? Root, FileSystemNode? GroupOwner, string? SelectedPath);
+    private Task<PreparedView> PrepareViewAsync(FileIndex index, NavigationLocation location,
+        string filter, IReadOnlySet<string> expanded, CancellationToken token, FileSystemNode? existingRoot = null)
+    {
+        var sort = Sort; var grouping = Grouping; var scope = Scope;
+        var oldSource = _chartSource; var oldRevision = _chartRevision;
+        var oldPie = Pie; var oldMap = Map;
+        var pieReady = _pieReady; var mapReady = _mapReady; var chart = ChartTab;
+        return Task.Run(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            var view = existingRoot is not null && !string.IsNullOrWhiteSpace(filter)
+                ? IndexProjectionService.SearchView(index, existingRoot, sort, filter, token)
+                : IndexProjectionService.Build(index, location, sort, grouping, scope, expanded, filter, token);
+            var reuse = ReferenceEquals(oldSource, view.ChartItems) && oldRevision == index.Revision;
+            var reusePie = reuse && pieReady; var reuseMap = reuse && mapReady;
+            var prepared = new PreparedView(view.Root, view.Rows.Select(r => new RowView(r)).ToArray(), view.ChartItems,
+                reusePie ? oldPie : chart == 1 ? SpaceLayout.Prepare(view.ChartItems, 12) : [],
+                reuseMap ? oldMap : chart == 2 ? SpaceLayout.PrepareAll(view.ChartItems) : [],
+                index.Revision, reusePie || chart == 1, reuseMap || chart == 2);
+            token.ThrowIfCancellationRequested();
+            return prepared;
+        }, token);
+    }
+    private void ApplyPreparedView(PreparedView view, NavigationLocation location)
+    {
+        CurrentRoot = view.Root;
+        Rows = view.Rows;
+        SetAppliedFilter(Filter);
+        Pie = view.Pie; Map = view.Map; _chartSource = view.ChartItems; _chartRevision = view.Revision;
+        _pieReady = view.PieReady; _mapReady = view.MapReady;
+        var selectedPath = Selected?.FullPath;
+        Selected = selectedPath is null ? null : Rows.FirstOrDefault(row => FileIndex.PathComparer.Equals(row.Node.FullPath, selectedPath))?.Node;
+        Breadcrumbs = BuildBreadcrumbs();
+        _selection.NavigateResults(location.Path);
+    }
+    private async Task BuildViewAsync(CancellationToken token)
+    {
+        if (_index is null || _navigation is null) return;
+        EnsureLocation();
+        var index = _index; var location = _navigation.Current;
+        var view = await PrepareViewAsync(index, location, Filter, new HashSet<string>(_expanded, FileIndex.PathComparer), token);
+        ApplyPreparedView(view, location);
+        NotifyInfo();
+        if (AnalysisActive) await BuildAnalysisAsync(token);
+    }
+    public Task RefreshChartAsync() => CanUseResults && _chartSource is not null &&
+        ((ChartTab == 1 && !_pieReady) || (ChartTab == 2 && !_mapReady))
+        ? RunAsync(async token =>
+        {
+            var source = _chartSource!;
+            if (ChartTab == 1)
+            {
+                Pie = await Task.Run(() => SpaceLayout.Prepare(source, 12), token);
+                _pieReady = true;
+            }
+            else if (ChartTab == 2)
+            {
+                Map = await Task.Run(() => SpaceLayout.PrepareAll(source), token);
+                _mapReady = true;
+            }
+        }, showStop: false, temporaryStatus: "Подготовка визуализации…") : Task.CompletedTask;
+    public Task RefreshAnalysisAsync() => CanUseResults ? RunAsync(BuildAnalysisAsync, showStop: false, temporaryStatus: "Расчёт отбора файлов…") : Task.CompletedTask;
+    private Task<AnalysisRow[]> PrepareAnalysisAsync(FileIndex index, string scope, FileSystemNode? root,
+        string term, CancellationToken token)
+    {
+        var mode = AnalysisMode;
+        // Готовые режимы: последние/предыдущие 30 дней и без скрытого порога размера.
+        return Task.Run(() => SpaceAnalysis.Query(index, scope, mode, days: AnalysisDays, minBytes: 0,
+            pattern: term, scopeRoot: root, token: token)
+            .Select(entry => new AnalysisRow(entry)).ToArray(), token);
+    }
+
+    private async Task BuildAnalysisAsync(CancellationToken token)
+    {
+        if (_index is null) return;
+        var rows = await PrepareAnalysisAsync(_index, CurrentPath, CurrentRoot, Filter, token);
+        token.ThrowIfCancellationRequested();
+        AnalysisRows = rows;
+    }
+    private IReadOnlyList<Breadcrumb> BuildBreadcrumbs()
+    {
+        if (_index is null || _navigation is null) return [];
+        var chain = new List<Breadcrumb>();
+        var node = _index.Find(_navigation.Current.Path) ?? _index.Root;
+        foreach (var n in node.SelfAndAncestors().Reverse()) chain.Add(new(n.Name, n.FullPath));
+        if (_navigation.Current.Remainder is not null && _navigation.Current.GroupKey is not null)
+            chain.Add(new("Остальные", null));
+        if (CurrentRoot is VirtualGroupNode v) chain.Add(new(v.Name, null));
+        return chain;
+    }
+    public Task ToggleAsync(RowView row)
+    {
+        if (!row.CanExpand || !CanUseResults) return Task.CompletedTask;
+        if (!_expanded.Add(row.Node.FullPath)) _expanded.Remove(row.Node.FullPath);
+        return RebuildAsync();
+    }
+    public Task OpenAsync(FileSystemNode node)
+    {
+        if (_navigation is null || !CanUseResults || !node.IsDirectory) return Task.CompletedTask;
+        var location = node is VirtualGroupNode group
+            ? new NavigationLocation(_navigation.Current.Path, group.Mode, Scope, group.Key, _navigation.Current.Remainder)
+            : new NavigationLocation(node.FullPath);
+        return GoAsync(location);
+    }
+    public async Task<bool> OpenRemainderAsync(IReadOnlyList<SpaceSlice> members)
+    {
+        if (!CanUseResults || _index is null || _navigation is null || members.Count == 0) return false;
+        // Если весь экран заняла одна группа, табличный вид позволит выбрать любой из её объектов.
+        var showTree = members.Count >= (_chartSource?.Count ?? int.MaxValue);
+        var parent = _navigation.Current;
+        if (showTree && parent.Remainder is not null) return true;
+        await GoAsync(new NavigationLocation(parent.Path, Remainder: new VisualRemainder(_index, parent, members)));
+        return showTree;
+    }
+
+    public Task GoAsync(NavigationLocation next)
+    {
+        if (_navigation is null || !CanUseResults || _index?.Find(next.Path) is null) return Task.CompletedTask;
+        _navigation.Go(next); Filter = ""; _expanded.Clear(); Selected = null;
+        return RebuildAsync();
+    }
+    public Task BackAsync() { if (!CanBack) return Task.CompletedTask; _navigation?.Back(); _expanded.Clear(); Filter = ""; return RebuildAsync(); }
+    public Task ForwardAsync() { if (!CanForward) return Task.CompletedTask; _navigation?.Forward(); _expanded.Clear(); Filter = ""; return RebuildAsync(); }
+    public Task UpAsync()
+    {
+        if (!CanUp || _navigation is null || _index is null) return Task.CompletedTask;
+        if (_navigation.Current.Remainder is { } remainder)
+            return GoAsync(_navigation.Current.GroupKey is not null
+                ? new NavigationLocation(_navigation.Current.Path, Remainder: remainder)
+                : remainder.Parent);
+        if (_navigation.Current.IsGroup) return GoAsync(new(_navigation.Current.Path));
+        return _index.Find(_navigation.Current.Path)?.ParentDirectory is { } parent ? GoAsync(new(parent.FullPath)) : Task.CompletedTask;
+    }
+    public async Task RevealAsync(FileSystemNode node)
+    {
+        if (!CanUseResults || node.ParentDirectory is not { } parent) return;
+        Grouping = GroupingMode.None;
+        await GoAsync(new(parent.FullPath));
+        Selected = _index?.Find(node.FullPath);
+    }
+    private void EnsureLocation()
+    {
+        if (_index is not null && _navigation is not null && _index.Find(_navigation.Current.Path) is null)
+            _navigation.Reset(_index.Root.FullPath);
+    }
+
+    public Task CreateAsync(string folder, string name, bool directory) => RunAsync(async token =>
+    {
+        EnsureEditable();
+        var index = _index!;
+        var result = await Task.Run(() => new IndexFileOperations(index, Options).CreateAsync(folder, name, directory, token), token);
+        await BuildViewAsync(CancellationToken.None);
+        Selected = index.Find(result);
+        Status = "Создано: " + name;
+    });
+    public Task RenameAsync(string path, string name) => RunAsync(async token =>
+    {
+        EnsureEditable();
+        var index = _index!;
+        var result = await Task.Run(() => new IndexFileOperations(index, Options).RenameAsync(path, name, token), token);
+        await BuildViewAsync(CancellationToken.None);
+        Selected = index.Find(result);
+        Status = "Переименовано";
+    });
+    public Task ExecuteAsync(string[] paths, FileAction action, string? target = null) => RunAsync(async token =>
+    {
+        EnsureEditable();
+        var index = _index!;
+        var mode = Settings.UseRecycleBin ? DeletionMode.RecycleBin : DeletionMode.Permanent;
+        Status = "Выполняется файловая операция…";
+        var results = await Task.Run(() => new IndexFileOperations(index, Options).ExecuteAsync(paths, action, target, mode, token), token);
+        Selected = null; await BuildViewAsync(CancellationToken.None);
+        var errors = results.Where(r => !r.Success).ToArray();
+        Status = $"Выполнено: {results.Count - errors.Length} из {paths.Length}";
+        if (errors.Length > 0) DarkDialog.Show("Не все операции выполнены", string.Join("\n\n", errors.Take(10).Select(e => $"{e.Path}\n{e.Error}")));
+    });
+    private void EnsureEditable()
+    {
+        if (!HasData || _index is null || _index.IsStale) throw new InvalidOperationException("Сначала выполните актуальный анализ.");
+    }
+
+    public Task ExportAsync(string path) => RunAsync(async token =>
+    {
+        if (!HasData || _index is null) return;
+        Status = "Сохранение снимка…";
+        await Task.Run(() => IndexCache.SaveFileAsync(path, _index, token), token);
+        Status = "Снимок сохранён";
+    });
+    public Task ImportAsync(string path) => RunAsync(async token =>
+    {
+        Status = "Загрузка снимка…";
+        var loaded = await Task.Run(() => IndexCache.LoadFileAsync(path, token), token);
+        var navigation = new IndexNavigation(loaded.Root.FullPath);
+        var view = await PrepareViewAsync(loaded, navigation.Current, "", new HashSet<string>(FileIndex.PathComparer), token);
+        token.ThrowIfCancellationRequested();
+        _tracker?.Dispose(); _tracker = null; _activeOptions = BuildOptions();
+        _index = loaded; _navigation = navigation;
+        _expanded.Clear(); Selected = null; Filter = ""; AnalysisRows = [];
+        ApplyPreparedView(view, navigation.Current);
+        _selection.PublishSnapshot(navigation.Current.Path);
+        HasChanges = false;
+        Status = "Снимок загружен. Обновите перед файловыми операциями.";
+        NotifyInfo();
+        if (AnalysisActive) await BuildAnalysisAsync(CancellationToken.None);
+    });
+
+    public void ApplySettings(AppSettings settings)
+    {
+        Settings = settings; Sort = settings.SortMode; Grouping = settings.GroupingMode;
+        Recursive = settings.RecursiveGrouping;
+        SaveSettings();
+        OnPropertyChanged(nameof(Settings));
+    }
+    public void SaveSettings()
+    {
+        Settings.SortMode = Sort; Settings.GroupingMode = Grouping; Settings.RecursiveGrouping = Recursive;
+        try { _settingsService.Replace(Settings); _settingsService.Save(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+    private void NotifySession()
+    {
+        foreach (var name in new[] { nameof(ScanPath), nameof(AddressBarPath), nameof(HasData), nameof(CanAnalyze), nameof(CanUseResults),
+            nameof(CanReturnToResults), nameof(IsWorking), nameof(CanChooseTarget), nameof(CanSearch), nameof(WorkStatus), nameof(CanStop), nameof(CanEdit), nameof(EmptyTitle), nameof(ShowChanges), nameof(ScanInfo),
+            nameof(HasScanErrors), nameof(ScopeLabel), nameof(CanUp), nameof(CanBack), nameof(CanForward) })
+            OnPropertyChanged(name);
+    }
+    private void NotifyInfo()
+    {
+        NotifySession();
+        foreach (var name in new[] { nameof(CurrentTitle), nameof(CurrentPath), nameof(RootPath), nameof(CurrentSize),
+            nameof(VolumeInfo), nameof(ErrorLabel), nameof(UsageExplanation), nameof(ErrorDetails), nameof(Details) })
+            OnPropertyChanged(name);
+    }
+    public void Cancel() { if (_operation is not null) { Status = "Отмена операции…"; _operation.Cancel(); } }
+    public void Dispose() { _filterVersion++; _filterOperation?.Cancel(); Cancel(); _tracker?.Dispose(); _tracker = null; }
 }
 
-/// <summary>Элемент хлебных крошек над деревом.</summary>
-public sealed record BreadcrumbItem(
-    FileSystemNode Target,
-    FileSystemNode? GroupOwner,
-    string Name,
-    bool IsCurrent = false);
+public sealed record Breadcrumb(string Name, string? Path);
+public sealed class RowView(IndexRow row)
+{
+    public FileSystemNode Node => row.Node;
+    public string Name => Node.Name;
+    public string ParentPath => Node.ParentDirectory?.FullPath ?? Node.FullPath;
+    public string FullPath => Node.IsVirtual ? "Виртуальная папка" : Node.FullPath;
+    public string Size => SizeFormatter.Format(Node.Size);
+    public double CataloguePercent => Math.Min(100, row.CataloguePercent);
+    public double DiskPercent => Math.Min(100, row.DiskPercent);
+    public string CatalogueText => SizeFormatter.FormatPercent(row.CataloguePercent, row.CatalogueBytes > 0);
+    public string DiskText => SizeFormatter.FormatPercent(row.DiskPercent, row.VolumeBytes > 0);
+    public string DiskUsedText => SizeFormatter.FormatPercent(row.DiskUsedPercent, row.VolumeUsedBytes > 0);
+    public string ParentText => SizeFormatter.FormatPercent(row.ParentPercent, row.ParentBytes > 0);
+    public string CatalogueTooltip => $"{Size} / {SizeFormatter.Format(row.CatalogueBytes)} найдено в открытой области = {CatalogueText}";
+    public string DiskTooltip => row.VolumeBytes > 0 ? $"{Size} / {SizeFormatter.Format(row.VolumeBytes)} полной ёмкости = {DiskText}" : "Ёмкость тома неизвестна";
+    public string Date => Node.LastWriteTime == DateTime.MinValue ? "—" : Node.LastWriteTime.ToString("dd.MM.yy HH:mm");
+    public string Count => Node.IsDirectory ? $"{Node.FilesInSubtree:N0} / {Node.FoldersInSubtree:N0}" : "—";
+    public Thickness Indent => new(Math.Min(240, row.Level * 17), 0, 0, 0);
+    private static readonly Geometry ExpandedChevron = CreateChevron("M 2,3 L 6,7 10,3");
+    private static readonly Geometry ClosedChevron = CreateChevron("M 3,2 L 7,6 3,10");
+    private static Geometry CreateChevron(string path) { var g = Geometry.Parse(path); g.Freeze(); return g; }
+    public Geometry ChevronGeometry => row.Expanded ? ExpandedChevron : ClosedChevron;
+    public bool CanExpand => row.CanExpand;
+    public bool IsDirectory => Node.IsDirectory;
+    public bool IsVirtual => Node.IsVirtual;
+}
+public sealed record AnalysisRow(AnalysisEntry Entry)
+{
+    public FileSystemNode Node => Entry.Node;
+    public string Name => Node.Name;
+    public string Path => Node.FullPath;
+    public string Size => SizeFormatter.Format(Node.Size);
+    public string Date => Node.LastActivity == DateTime.MinValue ? "—" : Node.LastActivity.ToString("dd.MM.yyyy HH:mm");
+}

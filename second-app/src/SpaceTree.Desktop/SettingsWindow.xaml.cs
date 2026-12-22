@@ -1,74 +1,44 @@
-using System.Globalization;
 using System.Windows;
 using SpaceTree.Core.Settings;
-using SpaceTree.Desktop.ViewModels;
+using SpaceTree.Desktop.Services;
 
 namespace SpaceTree.Desktop;
-
 public partial class SettingsWindow : Window
 {
-    private readonly AppSettings _settings;
-
-    public SettingsWindow(AppSettings settings)
+    public AppSettings Settings { get; }
+    public SettingsWindow(AppSettings original)
     {
+        Settings = original.Clone();
         InitializeComponent();
-
-        _settings = settings.Clone();
-        _settings.Normalize();
-
-        var depths = new List<NamedValue<int>>
-        {
-            new(1, "Быстро (1 уровень)"),
-            new(2, "Обычно (2 уровня)"),
-            new(4, "Глубже (4 уровня)"),
-            new(8, "Подробно (8 уровней)"),
-            new(32, "Полное дерево (32 уровня)")
-        };
-
-        if (depths.All(option => option.Value != _settings.ScanDepth))
-        {
-            depths.Add(new NamedValue<int>(_settings.ScanDepth, $"Пользовательская ({_settings.ScanDepth})"));
-        }
-
-        DepthCombo.ItemsSource = depths;
-        DepthCombo.SelectedValue = _settings.ScanDepth;
-
-        IncludeHiddenCheck.IsChecked = _settings.IncludeHidden;
-        IncludeSystemCheck.IsChecked = _settings.IncludeSystem;
-        RecycleBinCheck.IsChecked = _settings.UseRecycleBin;
-        ConfirmDeletionCheck.IsChecked = _settings.ConfirmDeletion;
-        RecentDaysBox.Text = _settings.RecentDays.ToString(CultureInfo.CurrentCulture);
+        HiddenBox.IsChecked = Settings.IncludeHidden;
+        SystemBox.IsChecked = Settings.IncludeSystem;
+        CacheBox.IsChecked = Settings.CacheEnabled;
+        CachePathBox.Text = new SpaceTree.Core.Caching.IndexCache().DirectoryPath;
+        UsedBox.IsChecked = Settings.ShowVolumeUsedShare;
+        ParentBox.IsChecked = Settings.ShowParentShare;
+        DateBox.IsChecked = Settings.ShowDate;
+        CountBox.IsChecked = Settings.ShowCount;
+        RecycleBox.IsChecked = Settings.UseRecycleBin;
+        ConfirmBox.IsChecked = Settings.ConfirmDeletion;
     }
-
-    public AppSettings Settings => _settings;
-
-    private void OnSaveClick(object sender, RoutedEventArgs e)
+    private void OnClearCache(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(RecentDaysBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var days) ||
-            days < 1)
-        {
-            MessageBox.Show(
-                "Укажите период в днях целым числом больше нуля.",
-                "SpaceTree",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            RecentDaysBox.Focus();
-            return;
-        }
-
-        _settings.Theme = "Light";
-        _settings.AccentColor = "Green";
-        _settings.BackgroundStyle = "Cool";
-        _settings.ScanDepth = DepthCombo.SelectedValue is int depth ? depth : 2;
-        _settings.IncludeHidden = IncludeHiddenCheck.IsChecked == true;
-        _settings.IncludeSystem = IncludeSystemCheck.IsChecked == true;
-        _settings.UseRecycleBin = RecycleBinCheck.IsChecked == true;
-        _settings.ConfirmDeletion = ConfirmDeletionCheck.IsChecked == true;
-        _settings.RecentDays = days;
-        _settings.Normalize();
-
+        if (!DarkDialog.Show("Очистка кэша", "Удалить только сохранённые индексы SpaceTree? Пользовательские файлы не затрагиваются.", "Очистить", this)) return;
+        try { new SpaceTree.Core.Caching.IndexCache().Clear(); DarkDialog.Show("Кэш очищен", "Сохранённые индексы удалены.", owner: this); }
+        catch (Exception ex) { DarkDialog.Show("Не удалось очистить кэш", ex.Message, owner: this); }
+    }
+    private void OnSave(object sender, RoutedEventArgs e)
+    {
+        Settings.IncludeHidden = HiddenBox.IsChecked == true;
+        Settings.IncludeSystem = SystemBox.IsChecked == true;
+        Settings.CacheEnabled = CacheBox.IsChecked == true;
+        Settings.ShowVolumeUsedShare = UsedBox.IsChecked == true;
+        Settings.ShowParentShare = ParentBox.IsChecked == true;
+        Settings.ShowDate = DateBox.IsChecked == true;
+        Settings.ShowCount = CountBox.IsChecked == true;
+        Settings.UseRecycleBin = RecycleBox.IsChecked == true;
+        Settings.ConfirmDeletion = ConfirmBox.IsChecked == true;
+        Settings.Normalize();
         DialogResult = true;
     }
-
-    private void OnCancelClick(object sender, RoutedEventArgs e) => DialogResult = false;
 }

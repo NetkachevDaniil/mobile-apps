@@ -61,8 +61,9 @@ public sealed class DiskScanner
 
         if (File.Exists(fullPath))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var info = new FileInfo(fullPath);
-            var file = new FileNode(info.Name, info.FullName, SafeLength(info), SafeLastWrite(info));
+            var file = new FileNode(info.Name, info.FullName, SafeLength(info), SafeLastWrite(info)) { CreationTime = SafeCreation(info) };
             var fileSummary = new ScanSummary
             {
                 Root = file,
@@ -89,7 +90,10 @@ public sealed class DiskScanner
         try
         {
             var rootDirectory = new DirectoryInfo(fullPath);
-            ScanDirectory(rootDirectory, (DirectoryNode)root, 0, maxDepth, context);
+            if (maxDepth == int.MaxValue)
+                ScanFullDirectory(rootDirectory, (DirectoryNode)root, context);
+            else
+                ScanDirectory(rootDirectory, (DirectoryNode)root, 0, maxDepth, context);
         }
         catch (OperationCanceledException)
         {
@@ -126,10 +130,13 @@ public sealed class DiskScanner
                 throw new DirectoryNotFoundException($"Каталог больше не существует: {directory.FullPath}");
             }
 
-            directory.ClearChildren();
-            directory.IsLoaded = false;
             var info = new DirectoryInfo(directory.FullPath);
-            ScanDirectory(info, directory, 0, 1, context);
+            var fresh = new DirectoryNode(directory.Name, directory.FullPath, 0, SafeLastWrite(info)) { CreationTime = SafeCreation(info) };
+            ScanDirectory(info, fresh, 0, 1, context);
+            var delta = fresh.Size - directory.Size;
+            directory.LoadChildren(fresh.Children, fresh.Size, fresh.LastWriteTime);
+            directory.LastActivity = fresh.LastActivity;
+            directory.ParentDirectory?.AddToSize(delta);
         }
         catch (OperationCanceledException)
         {
@@ -137,13 +144,73 @@ public sealed class DiskScanner
         }
         finally
         {
-            directory.IsLoaded = true;
             context.Report(directory.FullPath, 0, force: true);
         }
 
         var summary = context.CreateSummary(directory, startedAt, cancelled);
         Completed?.Invoke(this, summary);
         return summary;
+    }
+
+    /// <summary>Итеративный полный обход: один перечислитель на каталог, размеры суммируются снизу вверх.</summary>
+    private static void ScanFullDirectory(DirectoryInfo rootInfo, DirectoryNode root, ScanContext context)
+    {
+        var stack = new Stack<(DirectoryInfo Info, DirectoryNode Node, int Depth, bool Finalize)>();
+        stack.Push((rootInfo, root, 0, false));
+        try
+        {
+            while (stack.TryPop(out var frame))
+            {
+                context.ThrowIfCancellationRequested();
+                if (frame.Finalize)
+                {
+                    FinalizeNode(frame.Node);
+                    context.OnDirectoryScanned(frame.Node);
+                    context.Report(frame.Node.FullPath, frame.Depth);
+                    continue;
+                }
+                context.EnterDirectory(frame.Info.FullName, frame.Depth);
+                stack.Push((frame.Info, frame.Node, frame.Depth, true));
+                try
+                {
+                    foreach (var entry in frame.Info.EnumerateFileSystemInfos("*", context.EnumerationOptions))
+                    {
+                        context.ThrowIfCancellationRequested();
+                        if (entry is FileInfo file)
+                            ProcessFile(file, frame.Node, context, true, out _);
+                        else if (entry is DirectoryInfo sub && !context.IsExcludedDirectory(sub.Name))
+                        {
+                            var child = new DirectoryNode(sub.Name, sub.FullName, 0, SafeLastWrite(sub), false)
+                                { CreationTime = SafeCreation(sub) };
+                            frame.Node.AddChild(child);
+                            stack.Push((sub, child, frame.Depth + 1, false));
+                        }
+                    }
+                }
+                catch (Exception ex) when (IsRecoverable(ex)) { context.AddError(frame.Info.FullName, ex); }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Отменённый индекс не используется приложением или кэшем.
+            // Для старого API приводим частичный результат к согласованным суммам.
+            foreach (var node in Indexing.FileIndex.Walk(root).OfType<DirectoryNode>().Reverse()) FinalizeNode(node);
+            throw;
+        }
+
+        static void FinalizeNode(DirectoryNode node)
+        {
+            long size = 0;
+            var activity = node.LastWriteTime;
+            foreach (var child in node.Children)
+            {
+                size += child.Size;
+                if (child.LastActivity > activity) activity = child.LastActivity;
+            }
+            node.Size = size;
+            node.LastActivity = activity;
+            node.IsLoaded = true;
+        }
     }
 
     private void ScanDirectory(
@@ -163,14 +230,29 @@ public sealed class DiskScanner
 
         try
         {
-            foreach (var file in directory.EnumerateFiles("*", enumerationOptions))
+            foreach (var entry in directory.EnumerateFileSystemInfos("*", enumerationOptions))
             {
                 context.ThrowIfCancellationRequested();
-                total += ProcessFile(file, node, context, attach: true, out var fileActivity);
-
-                if (fileActivity > lastActivity)
+                if (entry is FileInfo file)
                 {
-                    lastActivity = fileActivity;
+                    total += ProcessFile(file, node, context, attach: true, out var activity);
+                    if (activity > lastActivity) lastActivity = activity;
+                }
+                else if (entry is DirectoryInfo childDirectory && depth < maxDepth &&
+                         !context.IsExcludedDirectory(childDirectory.Name))
+                {
+                    var childNode = new DirectoryNode(childDirectory.Name, childDirectory.FullName,
+                        0, SafeLastWrite(childDirectory), isLoaded: false)
+                    {
+                        CreationTime = SafeCreation(childDirectory)
+                    };
+                    node.AddChild(childNode);
+                    if (depth + 1 < maxDepth)
+                        ScanDirectory(childDirectory, childNode, depth + 1, maxDepth, context);
+                    else
+                        MeasureDirectory(childDirectory, childNode, context);
+                    total += childNode.Size;
+                    if (childNode.LastActivity > lastActivity) lastActivity = childNode.LastActivity;
                 }
             }
         }
@@ -178,53 +260,16 @@ public sealed class DiskScanner
         {
             context.AddError(directory.FullName, ex);
         }
-
-        if (depth < maxDepth)
+        finally
         {
-            try
-            {
-                foreach (var childDirectory in directory.EnumerateDirectories("*", enumerationOptions))
-                {
-                    context.ThrowIfCancellationRequested();
-                    if (context.IsExcludedDirectory(childDirectory.Name))
-                    {
-                        continue;
-                    }
-
-                    var childNode = new DirectoryNode(
-                        childDirectory.Name,
-                        childDirectory.FullName,
-                        0,
-                        SafeLastWrite(childDirectory),
-                        isLoaded: false);
-
-                    node.AddChild(childNode);
-
-                    if (depth + 1 < maxDepth)
-                    {
-                        ScanDirectory(childDirectory, childNode, depth + 1, maxDepth, context);
-                    }
-                    else
-                    {
-                        MeasureDirectory(childDirectory, childNode, context);
-                    }
-
-                    total += childNode.Size;
-
-                    if (childNode.LastActivity > lastActivity)
-                    {
-                        lastActivity = childNode.LastActivity;
-                    }
-                }
-            }
-            catch (Exception ex) when (IsRecoverable(ex))
-            {
-                context.AddError(directory.FullName, ex);
-            }
+            // Отмена не должна оставлять накопленные размеры без суммы.
+            node.Size = node.Children.Sum(child => child.Size);
+            node.LastActivity = node.Children.Select(child => child.LastActivity)
+                .DefaultIfEmpty(node.LastWriteTime).Max();
         }
 
         node.Size = total;
-        node.LastActivity = lastActivity;
+        node.LastActivity = lastActivity == DateTime.MinValue ? node.LastWriteTime : lastActivity;
         node.IsLoaded = true;
         context.OnDirectoryScanned(node);
         context.Report(directory.FullName, depth);
@@ -246,33 +291,17 @@ public sealed class DiskScanner
 
             try
             {
-                foreach (var file in current.EnumerateFiles("*", context.EnumerationOptions))
+                foreach (var entry in current.EnumerateFileSystemInfos("*", context.EnumerationOptions))
                 {
                     context.ThrowIfCancellationRequested();
-                    total += ProcessFile(file, parent: null, context, attach: false, out var fileActivity);
-
-                    if (fileActivity > lastActivity)
+                    if (entry is FileInfo file)
                     {
-                        lastActivity = fileActivity;
+                        total += ProcessFile(file, null, context, false, out var activity);
+                        if (activity > lastActivity) lastActivity = activity;
                     }
-                }
-            }
-            catch (Exception ex) when (IsRecoverable(ex))
-            {
-                context.AddError(current.FullName, ex);
-            }
-
-            try
-            {
-                foreach (var childDirectory in current.EnumerateDirectories("*", context.EnumerationOptions))
-                {
-                    context.ThrowIfCancellationRequested();
-                    if (context.IsExcludedDirectory(childDirectory.Name))
-                    {
-                        continue;
-                    }
-
-                    stack.Push((childDirectory, depth + 1));
+                    else if (entry is DirectoryInfo childDirectory &&
+                             !context.IsExcludedDirectory(childDirectory.Name))
+                        stack.Push((childDirectory, depth + 1));
                 }
             }
             catch (Exception ex) when (IsRecoverable(ex))
@@ -282,7 +311,7 @@ public sealed class DiskScanner
         }
 
         node.Size = total;
-        node.LastActivity = lastActivity;
+        node.LastActivity = lastActivity == DateTime.MinValue ? node.LastWriteTime : lastActivity;
         node.MarkNotLoaded();
     }
 
@@ -294,12 +323,9 @@ public sealed class DiskScanner
         out DateTime lastActivity)
     {
         long size;
-        DateTime lastWrite;
-
         try
         {
             size = file.Length;
-            lastWrite = file.LastWriteTime;
         }
         catch (Exception ex) when (IsRecoverable(ex))
         {
@@ -308,7 +334,7 @@ public sealed class DiskScanner
             return 0;
         }
 
-        var node = new FileNode(file.Name, file.FullName, size, lastWrite);
+        var node = new FileNode(file.Name, file.FullName, size, SafeLastWrite(file)) { CreationTime = SafeCreation(file) };
         if (attach)
         {
             parent?.AddChild(node);
@@ -349,7 +375,7 @@ public sealed class DiskScanner
 
         var info = new DirectoryInfo(fullPath);
         var name = string.IsNullOrEmpty(info.Name) ? fullPath : info.Name;
-        return new DirectoryNode(name, info.FullName, 0, SafeLastWrite(info), isLoaded: false);
+        return new DirectoryNode(name, info.FullName, 0, SafeLastWrite(info), isLoaded: false) { CreationTime = SafeCreation(info) };
     }
 
     private static string? TryGetVolumeLabel(DriveInfo driveInfo)
@@ -376,20 +402,11 @@ public sealed class DiskScanner
         }
     }
 
-    private static DateTime SafeLastWrite(FileSystemInfo info)
-    {
-        try
-        {
-            return info.LastWriteTime;
-        }
-        catch (Exception ex) when (IsRecoverable(ex))
-        {
-            return DateTime.MinValue;
-        }
-    }
+    private static DateTime SafeLastWrite(FileSystemInfo info) => FileTimestamp.LastWrite(info);
+    private static DateTime SafeCreation(FileSystemInfo info) => FileTimestamp.Created(info);
 
     private static bool IsRecoverable(Exception ex) =>
-        ex is UnauthorizedAccessException or IOException or SecurityException;
+        ex is UnauthorizedAccessException or IOException or SecurityException || FileTimestamp.IsInvalidFileTime(ex);
 
     private void OnProgress(ScanProgress progress) => ProgressChanged?.Invoke(this, progress);
 
@@ -438,6 +455,7 @@ public sealed class DiskScanner
         public long BytesScanned { get; private set; }
 
         public List<ScanError> Errors { get; } = [];
+        public long ErrorCount { get; private set; }
 
         public void ThrowIfCancellationRequested() => CancellationToken.ThrowIfCancellationRequested();
 
@@ -445,7 +463,7 @@ public sealed class DiskScanner
         {
             FilesScanned++;
             BytesScanned += file.Size;
-            Collector.Add(file);
+            if (Options.TrackRecentAndLargest) Collector.Add(file);
 
             if (_stopwatch.ElapsedMilliseconds - _lastReportMs >= Options.ProgressIntervalMs ||
                 (FilesScanned + DirectoriesScanned) % 512 == 0)
@@ -456,7 +474,7 @@ public sealed class DiskScanner
 
         public void OnDirectoryScanned(DirectoryNode directory)
         {
-            Collector.AddDirectory(directory);
+            if (Options.TrackRecentAndLargest) Collector.AddDirectory(directory);
         }
 
         public void EnterDirectory(string path, int depth)
@@ -488,6 +506,7 @@ public sealed class DiskScanner
 
         public void AddError(string path, Exception exception)
         {
+            ErrorCount++;
             if (Errors.Count >= 200)
             {
                 return;
@@ -517,6 +536,7 @@ public sealed class DiskScanner
                 TotalBytes = BytesScanned,
                 WasCancelled = cancelled,
                 Errors = Errors.ToArray(),
+                ErrorCount = ErrorCount,
                 RecentFiles = Collector.RecentFiles,
                 RecentDirectories = Collector.RecentDirectories,
                 LargestFiles = Collector.LargestFiles

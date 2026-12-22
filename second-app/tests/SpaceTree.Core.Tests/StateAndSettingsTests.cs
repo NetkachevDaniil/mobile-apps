@@ -79,7 +79,7 @@ public sealed class StateAndSettingsTests
 
         var settings = service.Load();
 
-        Assert.Equal("Light", settings.Theme);
+        Assert.Equal("Dark", settings.Theme);
         Assert.True(settings.ConfirmDeletion);
         Assert.True(settings.UseRecycleBin);
     }
@@ -100,7 +100,7 @@ public sealed class StateAndSettingsTests
 
         settings.Normalize();
 
-        Assert.Equal("Light", settings.Theme);
+        Assert.Equal("Dark", settings.Theme);
         Assert.Equal("Green", settings.AccentColor);
         Assert.Equal("Cool", settings.BackgroundStyle);
         Assert.Equal(2, settings.ScanDepth);

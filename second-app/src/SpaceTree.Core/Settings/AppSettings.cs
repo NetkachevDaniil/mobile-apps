@@ -6,11 +6,11 @@ namespace SpaceTree.Core.Settings;
 /// <summary>Пользовательские настройки приложения.</summary>
 public sealed class AppSettings
 {
-    /// <summary>Светлая или тёмная тема.</summary>
-    public string Theme { get; set; } = "Light";
+    /// <summary>Тёмная тема; поле сохранено для совместимости.</summary>
+    public string Theme { get; set; } = "Dark";
 
     /// <summary>
-    /// Цветовой акцент: единственный вариант — уральский малахит.
+    /// Устаревший идентификатор цвета для совместимости. Интерфейс использует свою тёмную палитру.
     /// Поле сохранено для совместимости с форматом настроек/состояния.
     /// </summary>
     public string AccentColor { get; set; } = "Green";
@@ -32,7 +32,16 @@ public sealed class AppSettings
 
     public int RecentDays { get; set; } = 30;
 
+    // ScanDepth retained only for old state/test compatibility. Desktop always indexes all levels.
     public int ScanDepth { get; set; } = 2;
+    public long RecentMinMegabytes { get; set; } = 100;
+    public bool CacheEnabled { get; set; } = true;
+    public bool RecursiveGrouping { get; set; }
+    public bool ShowVolumeUsedShare { get; set; }
+    public bool ShowParentShare { get; set; }
+    public bool ShowDate { get; set; } = true;
+    public bool ShowCount { get; set; }
+    public List<SavedAnalysisFilter> SavedFilters { get; set; } = [];
 
     public string? LastScanPath { get; set; }
 
@@ -44,19 +53,23 @@ public sealed class AppSettings
 
     public bool ShowTreemap { get; set; } = true;
 
-    public AppSettings Clone() => (AppSettings)MemberwiseClone();
+    public AppSettings Clone() { var clone = (AppSettings)MemberwiseClone(); clone.SavedFilters = SavedFilters.ToList(); return clone; }
 
     public void Normalize()
     {
-        Theme = string.Equals(Theme, "Dark", StringComparison.OrdinalIgnoreCase) ? "Dark" : "Light";
+        Theme = "Dark";
 
-        // Единственный поддерживаемый вариант: холодный фон + уральский малахит.
+        // Сохраняем идентификаторы старого формата; UI не использует эти значения.
         AccentColor = "Green";
         BackgroundStyle = "Cool";
 
+        SavedFilters ??= [];
+        RecentMinMegabytes = Math.Clamp(RecentMinMegabytes, 0, 1000000000);
         RecentDays = Math.Clamp(RecentDays, 1, 3650);
         ScanDepth = ScanDepth <= 0 ? 2 : Math.Min(ScanDepth, 32);
         WindowWidth = Math.Clamp(WindowWidth, 900, 4000);
         WindowHeight = Math.Clamp(WindowHeight, 600, 3000);
     }
 }
+
+public sealed record SavedAnalysisFilter(string Name, Analysis.AnalysisMode Mode, int Days, long MinMegabytes, string Pattern = "");

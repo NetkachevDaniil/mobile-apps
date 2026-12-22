@@ -88,8 +88,9 @@ public sealed class FileDeletionService : IDeletionService
         {
             var isDirectory = Directory.Exists(path);
 
-            if (mode == DeletionMode.RecycleBin && OperatingSystem.IsWindows())
+            if (mode == DeletionMode.RecycleBin)
             {
+                if (!OperatingSystem.IsWindows()) return Failure(node, mode, "Корзина Windows недоступна; безвозвратное удаление не выполнялось.");
                 DeleteToRecycleBin(path, isDirectory);
             }
             else
@@ -116,7 +117,7 @@ public sealed class FileDeletionService : IDeletionService
                 path,
                 Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
                 Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
-                Microsoft.VisualBasic.FileIO.UICancelOption.DoNothing);
+                Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
         }
         else
         {
@@ -124,7 +125,7 @@ public sealed class FileDeletionService : IDeletionService
                 path,
                 Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
                 Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
-                Microsoft.VisualBasic.FileIO.UICancelOption.DoNothing);
+                Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
         }
     }
 

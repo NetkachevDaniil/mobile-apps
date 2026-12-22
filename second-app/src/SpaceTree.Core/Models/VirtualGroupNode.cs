@@ -46,9 +46,11 @@ public sealed class VirtualGroupNode : DirectoryNode
     public void Complete()
     {
         Size = Children.Sum(child => child.Size);
+        RecalculateCounts();
         if (Children.Count > 0)
         {
             LastWriteTime = Children.Max(child => child.LastWriteTime);
+            LastActivity = Children.Max(child => child.LastActivity);
         }
     }
 }

@@ -16,6 +16,8 @@ public static class TreeSnapshot
             Kind = node.Kind,
             Size = node.Size,
             LastWriteTime = node.LastWriteTime,
+            LastActivity = node.LastActivity,
+            CreationTime = node.CreationTime,
             IsLoaded = node is DirectoryNode directory && directory.IsLoaded
         };
 
@@ -61,6 +63,8 @@ public static class TreeSnapshot
         };
 
         node.Size = state.Size;
+        node.CreationTime = state.CreationTime;
+        node.LastActivity = state.LastActivity == DateTime.MinValue ? state.LastWriteTime : state.LastActivity;
 
         if (node is DirectoryNode directory)
         {

@@ -56,7 +56,7 @@ public static class PathSafety
 
             var normalizedFolder = Normalize(folder);
             if (string.Equals(normalized, normalizedFolder, StringComparison.OrdinalIgnoreCase) ||
-                IsInside(normalized, normalizedFolder))
+                IsInside(normalized, normalizedFolder) || IsInside(normalizedFolder, normalized))
             {
                 return true;
             }
@@ -68,9 +68,28 @@ public static class PathSafety
     /// <summary>true, если child находится внутри parent.</summary>
     public static bool IsInside(string child, string parent)
     {
-        var normalizedChild = Normalize(child) + Path.DirectorySeparatorChar;
-        var normalizedParent = Normalize(parent) + Path.DirectorySeparatorChar;
-        return normalizedChild.StartsWith(normalizedParent, StringComparison.OrdinalIgnoreCase);
+        var normalizedChild = Normalize(child);
+        var normalizedParent = Normalize(parent);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(normalizedChild, normalizedParent, comparison)) return true;
+        if (!Path.EndsInDirectorySeparator(normalizedParent)) normalizedParent += Path.DirectorySeparatorChar;
+        return normalizedChild.StartsWith(normalizedParent, comparison);
+    }
+
+    public static void EnsureNoReparsePoints(string path)
+    {
+        var current = Normalize(path);
+        while (!string.IsNullOrEmpty(current))
+        {
+            if (File.Exists(current) || Directory.Exists(current))
+            {
+                if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidOperationException("Операции через ссылки и точки повторной обработки запрещены.");
+            }
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || parent == current) break;
+            current = parent;
+        }
     }
 
     public static void EnsureSafeToDelete(string path)
@@ -87,6 +106,7 @@ public static class PathSafety
             throw new InvalidOperationException("Путь слишком короткий для безопасного удаления.");
         }
 
+        EnsureNoReparsePoints(normalized);
         if (IsCriticalSystemPath(normalized))
         {
             throw new InvalidOperationException("Этот путь относится к системным каталогам и защищён от удаления.");

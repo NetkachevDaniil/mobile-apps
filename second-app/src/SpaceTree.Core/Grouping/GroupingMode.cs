@@ -6,7 +6,8 @@ public enum GroupingMode
     None,
     ByDate,
     ByType,
-    BySize
+    BySize,
+    ByExtension
 }
 
 public static class GroupingModeNames
@@ -17,6 +18,7 @@ public static class GroupingModeNames
         GroupingMode.ByDate => "По дате",
         GroupingMode.ByType => "По типу",
         GroupingMode.BySize => "По размеру",
+        GroupingMode.ByExtension => "По расширению",
         _ => mode.ToString()
     };
 }

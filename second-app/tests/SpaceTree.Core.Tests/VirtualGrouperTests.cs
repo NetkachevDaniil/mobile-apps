@@ -22,7 +22,7 @@ public sealed class VirtualGrouperTests
         var groups = VirtualGrouper.Group(directory, GroupingMode.ByDate, Now);
 
         Assert.Equal(6, groups.Count);
-        Assert.Equal(["Сегодня", "Вчера", "На этой неделе", "В этом месяце", "В этом году", "Ранее"],
+        Assert.Equal(["Сегодня", "Вчера", "За последние 7 дней", "За последний месяц", "За последний год", "Ранее"],
             groups.Select(group => group.Name));
         Assert.All(groups, group => Assert.Single(group.Children));
         Assert.Equal(210, groups.Sum(group => group.Size));

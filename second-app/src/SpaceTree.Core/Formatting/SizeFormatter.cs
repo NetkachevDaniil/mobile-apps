@@ -47,6 +47,14 @@ public static class SizeFormatter
     public static string FormatExact(long bytes) =>
         $"{bytes.ToString("N0", Culture)} Б";
 
+    /// <summary>Не выдаёт ненулевую долю за ноль и различает неизвестное основание.</summary>
+    public static string FormatPercent(double percent, bool denominatorKnown = true)
+    {
+        if (!denominatorKnown || !double.IsFinite(percent) || percent < 0) return "—";
+        if (percent > 0 && percent < 0.01) return "<0,01%";
+        return percent.ToString("0.##", Culture) + "%";
+    }
+
     public static double ToMegabytes(long bytes) => bytes / 1024d / 1024d;
 
     public static long FromMegabytes(double megabytes) => (long)(megabytes * 1024 * 1024);

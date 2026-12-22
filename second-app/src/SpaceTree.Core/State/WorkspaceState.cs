@@ -44,6 +44,9 @@ public sealed class NodeState
 
     public DateTime LastWriteTime { get; set; }
 
+    public DateTime LastActivity { get; set; }
+    public DateTime CreationTime { get; set; }
+
     public bool IsLoaded { get; set; } = true;
 
     public long TotalSize { get; set; }

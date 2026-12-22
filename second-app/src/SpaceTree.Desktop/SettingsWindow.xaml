@@ -1,103 +1,34 @@
 <Window x:Class="SpaceTree.Desktop.SettingsWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Настройки SpaceTree"
-        Width="560"
-        Height="700"
-        MinWidth="480"
-        MinHeight="520"
-        WindowStartupLocation="CenterOwner"
-        ResizeMode="CanResize"
-        ShowInTaskbar="False">
-    <Grid Margin="16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
-            <StackPanel>
-                <TextBlock Text="Сканирование" Style="{StaticResource SectionText}" />
-                <Grid Margin="0,0,0,10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="170" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Глубина дерева" Style="{StaticResource SubtleText}" Margin="0,6" />
-                    <ComboBox Grid.Row="0" Grid.Column="1"
-                              x:Name="DepthCombo"
-                              DisplayMemberPath="Name"
-                              SelectedValuePath="Value"
-                              Margin="0,3" />
-
-                    <CheckBox Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
-                              x:Name="IncludeHiddenCheck"
-                              Content="Показывать скрытые файлы и папки"
-                              Margin="0,6" />
-
-                    <CheckBox Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
-                              x:Name="IncludeSystemCheck"
-                              Content="Показывать системные файлы (осторожно)"
-                              Margin="0,6" />
-                </Grid>
-
-                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,4,0,12" />
-
-                <TextBlock Text="Удаление" Style="{StaticResource SectionText}" />
-                <StackPanel Margin="0,0,0,10">
-                    <CheckBox x:Name="RecycleBinCheck"
-                              Content="Удалять в корзину Windows (безопасно)"
-                              Margin="0,6" />
-                    <CheckBox x:Name="ConfirmDeletionCheck"
-                              Content="Спрашивать подтверждение перед удалением"
-                              Margin="0,6" />
-                    <TextBlock Text="Корень диска и системные папки защищены от удаления."
-                               Style="{StaticResource SubtleText}"
-                               FontSize="10"
-                               TextWrapping="Wrap"
-                               Margin="0,4,0,0" />
-                </StackPanel>
-
-                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,4,0,12" />
-
-                <TextBlock Text="Недавние крупные объекты" Style="{StaticResource SectionText}" />
-                <Grid Margin="0,0,0,10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="170" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Период, дней" Style="{StaticResource SubtleText}" Margin="0,6" />
-                    <TextBox Grid.Row="0" Grid.Column="1" x:Name="RecentDaysBox" Margin="0,3" />
-                </Grid>
-
-                <TextBlock Text="Настройки сохраняются в %APPDATA%\SpaceTree\settings.json и применяются сразу после нажатия «Сохранить»."
-                           Style="{StaticResource SubtleText}"
-                           FontSize="10"
-                           TextWrapping="Wrap"
-                           Margin="0,8,0,0" />
-            </StackPanel>
-        </ScrollViewer>
-
-        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button Content="Отмена"
-                    Width="110"
-                    IsCancel="True"
-                    Click="OnCancelClick" />
-            <Button Content="Сохранить"
-                    Style="{StaticResource AccentButton}"
-                    Width="120"
-                    IsDefault="True"
-                    Click="OnSaveClick" />
-        </StackPanel>
-    </Grid>
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Настройки" Width="560" Height="690" MinHeight="480" MinWidth="450"
+ WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+ <Grid Margin="20">
+  <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+   <StackPanel>
+    <TextBlock Text="Сканирование" Style="{StaticResource SectionText}" Margin="0,0,0,9"/>
+    <CheckBox x:Name="HiddenBox" Content="Включать скрытые файлы и папки" Margin="0,5"/>
+    <CheckBox x:Name="SystemBox" Content="Включать системные файлы и папки" Margin="0,5"/>
+    <CheckBox x:Name="CacheBox" Content="Сохранять кэш анализа" Margin="0,5"/>
+    <Button Content="Очистить кэш SpaceTree" HorizontalAlignment="Left" Click="OnClearCache" Margin="0,6,0,0"/>
+    <TextBlock Text="Папка кэша" Style="{StaticResource SubtleText}" Margin="0,10,0,4"/>
+    <TextBox x:Name="CachePathBox" IsReadOnly="True" ToolTip="Путь к сохранённым индексам SpaceTree"/>
+    <Separator Margin="0,12"/>
+    <TextBlock Text="Столбцы дерева" Style="{StaticResource SectionText}" Margin="0,0,0,9"/>
+    <CheckBox x:Name="UsedBox" Content="Доля от занятого пространства диска" Margin="0,5"/>
+    <CheckBox x:Name="ParentBox" Content="Доля от непосредственной родительской папки" Margin="0,5"/>
+    <CheckBox x:Name="DateBox" Content="Дата изменения" Margin="0,5"/>
+    <CheckBox x:Name="CountBox" Content="Количество вложенных файлов и папок" Margin="0,5"/>
+    <Separator Margin="0,12"/>
+    <TextBlock Text="Файловые операции" Style="{StaticResource SectionText}" Margin="0,0,0,9"/>
+    <CheckBox x:Name="RecycleBox" Content="Удалять в корзину Windows" Margin="0,5"/>
+    <CheckBox x:Name="ConfirmBox" Content="Подтверждать удаление в корзину" Margin="0,5"/>
+   </StackPanel>
+  </ScrollViewer>
+  <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+   <Button Content="Отмена" IsCancel="True" Width="100"/>
+   <Button Content="Сохранить" IsDefault="True" Width="115" Style="{StaticResource AccentButton}" Click="OnSave"/>
+  </StackPanel>
+ </Grid>
 </Window>

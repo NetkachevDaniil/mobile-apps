@@ -7,6 +7,20 @@ namespace SpaceTree.Core.Models;
 public class DirectoryNode : FileSystemNode, INotifyPropertyChanged
 {
     private bool _isLoaded;
+    private long _fileCount;
+    private long _folderCount;
+    public override long FilesInSubtree => _fileCount;
+    public override long FoldersInSubtree => _folderCount;
+
+    internal void RecalculateCounts()
+    {
+        _fileCount = 0; _folderCount = 0;
+        foreach (var child in Children)
+        {
+            _fileCount += child.FilesInSubtree;
+            _folderCount += child.FoldersInSubtree + (child.Kind == NodeKind.Directory ? 1 : 0);
+        }
+    }
 
     public DirectoryNode(
         string name,

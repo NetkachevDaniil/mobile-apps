@@ -45,7 +45,10 @@ public static class NodeSorter
 
     public static int Compare(FileSystemNode left, FileSystemNode right, NodeSortMode mode)
     {
+        if (ReferenceEquals(left, right)) return 0;
         var sorted = Sort([left, right], mode);
+        var reversed = Sort([right, left], mode);
+        if (!ReferenceEquals(sorted[0], reversed[0])) return 0;
         return ReferenceEquals(sorted[0], left) ? -1 : 1;
     }
 

@@ -10,7 +10,7 @@ namespace SpaceTree.Core.Models;
 /// </summary>
 public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
 {
-    private readonly List<FileSystemNode> _children = [];
+    private List<FileSystemNode>? _children;
     private long _size;
     private DateTime _lastWriteTime;
     private DateTime _lastActivity;
@@ -31,9 +31,35 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
 
     public NodeKind Kind { get; }
 
-    public string Name { get; }
+    public string Name { get; internal set; }
 
-    public string FullPath { get; internal set; }
+    private string? _fullPath;
+    public string FullPath
+    {
+        get => _fullPath ?? Path.Combine(ParentDirectory!.FullPath, Name);
+        internal set => _fullPath = value;
+    }
+
+    // В индексе обычному файлу достаточно имени и ссылки на родительский каталог.
+    // Для корня и нестандартных путей сохраняется исходная строка.
+    internal bool CompactFilePath()
+    {
+        if (Kind != NodeKind.File || ParentDirectory is null) return false;
+        if (_fullPath is null) return true;
+        // Проверяем канонический путь без создания второй полной строки.
+        var parent = ParentDirectory.FullPath.AsSpan();
+        var full = _fullPath.AsSpan();
+        if (parent.IsEmpty || Path.IsPathRooted(Name) || !full.StartsWith(parent, StringComparison.Ordinal)) return false;
+        var tail = full[parent.Length..];
+        if (!Path.EndsInDirectorySeparator(parent))
+        {
+            if (tail.IsEmpty || tail[0] != Path.DirectorySeparatorChar) return false;
+            tail = tail[1..];
+        }
+        if (!tail.SequenceEqual(Name.AsSpan())) return false;
+        _fullPath = null;
+        return true;
+    }
 
     public long Size
     {
@@ -72,6 +98,8 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
     /// Самая свежая активность внутри узла: для файла — его дата изменения,
     /// для папки — максимум по вложенным файлам и подпапкам.
     /// </summary>
+    public DateTime CreationTime { get; internal set; } = DateTime.MinValue;
+
     public DateTime LastActivity
     {
         get => _lastActivity;
@@ -86,10 +114,12 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
 
     IFileSystemNode? IFileSystemNode.Parent => ParentDirectory;
 
-    public IReadOnlyList<FileSystemNode> Children => _children;
+    public IReadOnlyList<FileSystemNode> Children => _children is null ? Array.Empty<FileSystemNode>() : _children;
 
     /// <summary>Число непосредственных дочерних узлов.</summary>
-    public int ChildCount => _children.Count;
+    public int ChildCount => _children?.Count ?? 0;
+    public virtual long FilesInSubtree => Kind == NodeKind.File ? 1 : 0;
+    public virtual long FoldersInSubtree => 0;
 
     /// <summary>Доля узла в объёме родителя (0..1).</summary>
     public double FractionOfParent =>
@@ -110,7 +140,7 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
 
     public IEnumerable<FileSystemNode> Descendants()
     {
-        foreach (var child in _children)
+        foreach (var child in Children)
         {
             yield return child;
 
@@ -150,13 +180,13 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
             child.ParentDirectory = this as DirectoryNode;
         }
 
-        _children.Add(child);
+        (_children ??= new()).Add(child);
         ChildAdded?.Invoke(this, new FileSystemNodeEventArgs(child));
     }
 
     internal bool RemoveChild(FileSystemNode child)
     {
-        var removed = _children.Remove(child);
+        var removed = _children?.Remove(child) ?? false;
         if (removed)
         {
             ChildRemoved?.Invoke(this, new FileSystemNodeEventArgs(child));
@@ -167,7 +197,7 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
 
     internal void ClearChildren()
     {
-        _children.Clear();
+        _children?.Clear();
     }
 
     /// <summary>Изменяет размер узла и всех его родителей (используется при удалении).</summary>
@@ -197,6 +227,7 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
         }
 
         ParentDirectory.AddToSize(-Size);
+        _fullPath ??= FullPath;
         ParentDirectory = null;
         return true;
     }
@@ -209,7 +240,7 @@ public abstract class FileSystemNode : IFileSystemNode, INotifyPropertyChanged
             return Size;
         }
 
-        Size = _children.Sum(child => child.Size);
+        Size = Children.Sum(child => child.Size);
         return Size;
     }
 

@@ -5,4 +5,5 @@
     <AssemblyName>SpaceTree.Core</AssemblyName>
     <Description>Платформонезависимое ядро SpaceTree: сканирование, дерево, группировка, настройки, состояние.</Description>
   </PropertyGroup>
+  <ItemGroup><InternalsVisibleTo Include="SpaceTree.Core.Tests" /></ItemGroup>
 </Project>

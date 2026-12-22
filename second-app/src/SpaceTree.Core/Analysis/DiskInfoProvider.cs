@@ -29,6 +29,8 @@ public sealed record DriveDescriptor(
         _ => "диск"
     };
 
+    public string FreeText => TotalSize > 0 ? $"{SizeFormatter.Format(FreeSpace)} свободно" : "Нет данных о ёмкости";
+
     public string UsageText =>
         $"{SizeFormatter.Format(UsedSize)} из {SizeFormatter.Format(TotalSize)} занято, " +
         $"{SizeFormatter.Format(FreeSpace)} свободно";

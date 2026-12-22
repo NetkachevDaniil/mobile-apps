@@ -9,9 +9,6 @@ public sealed record ScanOptions
     /// <summary>Включать системные файлы и каталоги.</summary>
     public bool IncludeSystem { get; init; }
 
-    /// <summary>Переходить по символическим ссылкам и junction-точкам.</summary>
-    public bool FollowReparsePoints { get; init; }
-
     /// <summary>
     /// Сколько уровней дерева строить в памяти ниже корня.
     /// 2 — корень и два уровня детей (быстро), int.MaxValue — всё дерево.
@@ -33,6 +30,8 @@ public sealed record ScanOptions
 
     /// <summary>Сколько «недавних» и «крупнейших» файлов запоминать.</summary>
     public int MaxTrackedFiles { get; init; } = 100;
+
+    public bool TrackRecentAndLargest { get; init; } = true;
 
     /// <summary>Имена каталогов, которые не нужно сканировать.</summary>
     public IReadOnlyCollection<string> ExcludedDirectoryNames { get; init; } =
